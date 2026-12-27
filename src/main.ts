@@ -78,6 +78,15 @@ class CardMasterApp {
 
     // Ready on splash screen — cards deal dramatically the moment user clicks BAŞLA!
     this.ui.setSplashReady();
+
+    // Quick test shortcut (Shift+W) to preview the 3D victory waterfall & applause anytime
+    window.addEventListener('keydown', (e) => {
+      if (e.shiftKey && (e.key === 'W' || e.key === 'w') && this.state) {
+        this.sound.playWin();
+        void this.platform.haptic('heavy', this.settings.hapticsEnabled);
+        this.onWin();
+      }
+    });
   }
 
   private async startNewGame(seed = randomSeed()): Promise<void> {

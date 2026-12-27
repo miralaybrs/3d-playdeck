@@ -50,6 +50,20 @@ interface ActiveDrag {
   swayX: number;
 }
 
+interface WinCardPhysics {
+  card: Card3D;
+  vel: THREE.Vector3;
+  rotVel: THREE.Vector3;
+  launchAt: number;
+  launched: boolean;
+}
+
+interface ConfettiPiece {
+  mesh: THREE.Mesh;
+  vel: THREE.Vector3;
+  rotVel: THREE.Vector3;
+}
+
 export class SceneManager {
   private container: HTMLElement;
   private renderer: THREE.WebGLRenderer;
@@ -81,6 +95,9 @@ export class SceneManager {
   private rafId = 0;
   private clock = new THREE.Clock();
   private sparklePoints: THREE.Points | null = null;
+  private winPhysics: WinCardPhysics[] = [];
+  private confettiPieces: ConfettiPiece[] = [];
+  private winActive = false;
   private resizeObserver: ResizeObserver;
   private fpsFrames = 0;
   private fpsLastTime = performance.now();
@@ -549,16 +566,20 @@ export class SceneManager {
   }
 
   /**
-   * Celebratory 3D golden sparkles + gentle victory wave on win!
+   * Celebratory 3D bouncing card waterfall + colorful confetti + golden sparkles!
+   * Reusable across all 15 games on victory.
    */
   playWinCelebration(): void {
     this.clearSparkles();
-    const count = 180;
+    this.winActive = true;
+
+    // 1. Golden rising/falling sparkle dust
+    const count = 220;
     const positions = new Float32Array(count * 3);
     for (let i = 0; i < count; i++) {
-      positions[i * 3] = (Math.random() - 0.5) * 9;
-      positions[i * 3 + 1] = 0.4 + Math.random() * 4.5;
-      positions[i * 3 + 2] = (Math.random() - 0.5) * 7;
+      positions[i * 3] = (Math.random() - 0.5) * 11;
+      positions[i * 3 + 1] = 0.4 + Math.random() * 5.2;
+      positions[i * 3 + 2] = (Math.random() - 0.5) * 8;
     }
     const geo = new THREE.BufferGeometry();
     geo.setAttribute('position', new THREE.BufferAttribute(positions, 3));
@@ -573,23 +594,72 @@ export class SceneManager {
     this.sparklePoints = new THREE.Points(geo, mat);
     this.scene.add(this.sparklePoints);
 
-    // Gentle cascading wave on foundation cards
-    let i = 0;
-    for (const c of this.cards.values()) {
-      const baseY = c.group.position.y;
-      gsap.to(c.group.position, {
-        y: baseY + 0.45,
-        duration: 0.32,
-        delay: (i % 13) * 0.04,
-        yoyo: true,
-        repeat: 1,
-        ease: 'sine.inOut',
+    // 2. 3D fluttering colorful metallic confetti burst
+    const confettiColors = [0xfde047, 0x38bdf8, 0xfb7185, 0x4ade80, 0xc084fc, 0xffffff];
+    const confGeo = new THREE.PlaneGeometry(0.16, 0.09);
+    for (let i = 0; i < 90; i++) {
+      const cMat = new THREE.MeshStandardMaterial({
+        color: confettiColors[i % confettiColors.length],
+        roughness: 0.25,
+        metalness: 0.65,
+        side: THREE.DoubleSide,
       });
-      i++;
+      const mesh = new THREE.Mesh(confGeo, cMat);
+      mesh.position.set(
+        (Math.random() - 0.5) * 4.5,
+        0.5 + Math.random() * 1.2,
+        -1.5 + (Math.random() - 0.5) * 2.5
+      );
+      this.scene.add(mesh);
+      this.confettiPieces.push({
+        mesh,
+        vel: new THREE.Vector3(
+          (Math.random() - 0.5) * 5.5,
+          3.8 + Math.random() * 4.2,
+          (Math.random() - 0.5) * 4.5
+        ),
+        rotVel: new THREE.Vector3(
+          (Math.random() - 0.5) * 10,
+          (Math.random() - 0.5) * 10,
+          (Math.random() - 0.5) * 10
+        ),
+      });
     }
+
+    // 3. Classic 3D Bouncing Card Fountain — cards launch & bounce off the felt!
+    const now = this.clock.elapsedTime;
+    const allCards = Array.from(this.cards.values());
+    allCards.forEach((card, idx) => {
+      gsap.killTweensOf(card.group.position);
+      gsap.killTweensOf(card.body.rotation);
+      const dirX = (idx % 2 === 0 ? 1 : -1) * (1.4 + Math.random() * 3.4);
+      this.winPhysics.push({
+        card,
+        vel: new THREE.Vector3(dirX, 3.8 + Math.random() * 2.6, 1.2 + Math.random() * 2.8),
+        rotVel: new THREE.Vector3(
+          (Math.random() - 0.5) * 4.2,
+          (Math.random() - 0.5) * 5.5,
+          (Math.random() - 0.5) * 4.8
+        ),
+        launchAt: now + idx * 0.055,
+        launched: false,
+      });
+    });
   }
 
   private clearSparkles(): void {
+    this.winActive = false;
+    this.winPhysics = [];
+
+    if (this.confettiPieces.length > 0) {
+      for (const p of this.confettiPieces) {
+        this.scene.remove(p.mesh);
+        (p.mesh.material as THREE.Material).dispose();
+      }
+      this.confettiPieces[0]?.mesh.geometry.dispose();
+      this.confettiPieces = [];
+    }
+
     if (this.sparklePoints) {
       this.scene.remove(this.sparklePoints);
       this.sparklePoints.geometry.dispose();
@@ -979,6 +1049,51 @@ export class SceneManager {
             (mesh.material as THREE.ShaderMaterial).uniforms.uStrength.value = 0;
           }
           this.hintZoneId = null;
+        }
+      }
+
+      if (this.winActive) {
+        // 3D gravity fountain & table bounce for victory cards
+        const gravity = -13.5;
+        for (const item of this.winPhysics) {
+          if (elapsed < item.launchAt) continue;
+          if (!item.launched) {
+            item.launched = true;
+            item.card.setFaceUpImmediate(true);
+          }
+          item.vel.y += gravity * dt;
+          item.card.group.position.addScaledVector(item.vel, dt);
+          item.card.body.rotation.x += item.rotVel.x * dt;
+          item.card.body.rotation.y += item.rotVel.y * dt;
+          item.card.body.rotation.z += item.rotVel.z * dt;
+
+          // Bounce off the felt table!
+          if (item.card.group.position.y <= 0.06 && item.vel.y < 0) {
+            item.card.group.position.y = 0.06;
+            item.vel.y = -item.vel.y * 0.72;
+            item.vel.x *= 0.92;
+            item.vel.z *= 0.92;
+            item.rotVel.multiplyScalar(0.84);
+          }
+        }
+
+        // Fluttering 3D confetti
+        for (const piece of this.confettiPieces) {
+          piece.vel.y -= 5.2 * dt;
+          piece.vel.x *= 0.992;
+          piece.vel.z *= 0.992;
+          piece.mesh.position.addScaledVector(piece.vel, dt);
+          piece.mesh.rotation.x += piece.rotVel.x * dt;
+          piece.mesh.rotation.y += piece.rotVel.y * dt;
+          piece.mesh.rotation.z += piece.rotVel.z * dt;
+          if (piece.mesh.position.y < 0.03) {
+            piece.mesh.position.set(
+              (Math.random() - 0.5) * 6,
+              4.2 + Math.random() * 1.5,
+              (Math.random() - 0.5) * 5
+            );
+            piece.vel.set((Math.random() - 0.5) * 2.2, -0.5, (Math.random() - 0.5) * 2.2);
+          }
         }
       }
 

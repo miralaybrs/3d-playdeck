@@ -230,21 +230,63 @@ export class SoundEngine {
   playWin(): void {
     const ctx = this.ensureContext();
     if (!ctx) return;
-    const notes = [523.25, 659.25, 783.99, 1046.5]; // C5 E5 G5 C6
     const now = ctx.currentTime;
+
+    // 1. Triumphant warm major-9th bell/brass fanfare
+    const notes = [523.25, 659.25, 783.99, 987.77, 1046.5, 1318.5];
     notes.forEach((freq, i) => {
       const osc = ctx.createOscillator();
+      const osc2 = ctx.createOscillator();
       const gain = ctx.createGain();
       osc.type = 'triangle';
-      const t = now + i * 0.09;
+      osc2.type = 'sine';
+      const t = now + i * 0.085;
       osc.frequency.setValueAtTime(freq, t);
+      osc2.frequency.setValueAtTime(freq * 2, t);
       gain.gain.setValueAtTime(0.001, t);
-      gain.gain.linearRampToValueAtTime(0.12, t + 0.02);
-      gain.gain.exponentialRampToValueAtTime(0.001, t + 0.45);
+      gain.gain.linearRampToValueAtTime(0.11, t + 0.025);
+      gain.gain.exponentialRampToValueAtTime(0.001, t + 0.72);
       osc.connect(gain);
+      osc2.connect(gain);
       gain.connect(ctx.destination);
       osc.start(t);
-      osc.stop(t + 0.46);
+      osc2.start(t);
+      osc.stop(t + 0.74);
+      osc2.stop(t + 0.74);
     });
+
+    // 2. Realistic multi-person crowd applause (staggered filtered clap bursts over 3.2s)
+    const clapCount = 64;
+    for (let i = 0; i < clapCount; i++) {
+      const progress = i / clapCount;
+      // Natural swell-in then gentle fade-out
+      const t = now + 0.15 + progress * 2.8 + (Math.random() - 0.5) * 0.09;
+      const envGain = Math.sin(progress * Math.PI) * (0.045 + Math.random() * 0.04);
+      const dur = 0.028 + Math.random() * 0.024;
+      const bufSize = Math.max(1, Math.floor(ctx.sampleRate * dur));
+      const buf = ctx.createBuffer(1, bufSize, ctx.sampleRate);
+      const ch = buf.getChannelData(0);
+      for (let s = 0; s < bufSize; s++) {
+        const decay = Math.pow(1 - s / bufSize, 1.8);
+        ch[s] = (Math.random() * 2 - 1) * decay;
+      }
+
+      const src = ctx.createBufferSource();
+      src.buffer = buf;
+
+      const bp = ctx.createBiquadFilter();
+      bp.type = 'bandpass';
+      bp.frequency.setValueAtTime(950 + Math.random() * 1450, t);
+      bp.Q.setValueAtTime(1.1 + Math.random() * 1.2, t);
+
+      const gain = ctx.createGain();
+      gain.gain.setValueAtTime(Math.max(0.001, envGain), t);
+      gain.gain.exponentialRampToValueAtTime(0.001, t + dur);
+
+      src.connect(bp);
+      bp.connect(gain);
+      gain.connect(ctx.destination);
+      src.start(t);
+    }
   }
 }
