@@ -236,7 +236,7 @@ export class Card3D {
 
   setFaceUpImmediate(faceUp: boolean): void {
     this.faceUp = faceUp;
-    this.body.rotation.z = faceUp ? 0 : Math.PI;
+    this.body.rotation.set(0, 0, faceUp ? 0 : Math.PI);
   }
 
   setElevationShadow(_liftY: number): void {
