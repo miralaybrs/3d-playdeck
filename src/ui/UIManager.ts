@@ -86,8 +86,11 @@ export class UIManager {
             <i data-lucide="layout-grid"></i>
           </button>
           <div class="brand-pill liquid-glass">
-            <h1 class="brand-title">3D PLAYDECK</h1>
-            <span class="brand-sub" id="game-subtitle">Klondike Solitaire · 1 Kart</span>
+            <img class="hud-logo" src="./logo.png" alt="3D PlayDeck" draggable="false" />
+            <div>
+              <h1 class="brand-title">3D PLAYDECK</h1>
+              <span class="brand-sub" id="game-subtitle">Klondike Solitaire · 1 Kart</span>
+            </div>
           </div>
         </div>
 
