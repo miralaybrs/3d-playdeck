@@ -82,6 +82,9 @@ export class SceneManager {
   private clock = new THREE.Clock();
   private sparklePoints: THREE.Points | null = null;
   private resizeObserver: ResizeObserver;
+  private fpsFrames = 0;
+  private fpsLastTime = performance.now();
+  private onFpsCallback: ((fps: number) => void) | null = null;
 
   constructor(container: HTMLElement, callbacks: SceneCallbacks) {
     this.container = container;
@@ -850,6 +853,10 @@ export class SceneManager {
     this.onResizeCallback = cb;
   }
 
+  setOnFps(cb: (fps: number) => void): void {
+    this.onFpsCallback = cb;
+  }
+
   handleResize(): void {
     const appEl = document.getElementById('app');
     if (appEl) {
@@ -985,6 +992,16 @@ export class SceneManager {
         pos.needsUpdate = true;
       }
       this.renderer.render(this.scene, this.camera);
+
+      // Live FPS reporting every 500ms
+      this.fpsFrames++;
+      const now = performance.now();
+      if (now - this.fpsLastTime >= 500) {
+        const fps = Math.round((this.fpsFrames * 1000) / (now - this.fpsLastTime));
+        this.fpsFrames = 0;
+        this.fpsLastTime = now;
+        this.onFpsCallback?.(fps);
+      }
     };
     tick();
   }

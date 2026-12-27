@@ -74,6 +74,8 @@ class CardMasterApp {
       }
     });
 
+    this.scene.setOnFps((fps) => this.ui.updateFps(fps));
+
     // Ready on splash screen — cards deal dramatically the moment user clicks BAŞLA!
     this.ui.setSplashReady();
   }

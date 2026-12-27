@@ -44,14 +44,15 @@ export interface BoardLayout {
 export function computeKlondikeLayout(viewportW: number, viewportH: number): BoardLayout {
   const aspect = Math.max(0.35, viewportW / Math.max(1, viewportH));
   const isPortrait = aspect < 0.98;
+  const isCompactMobileLandscape = !isPortrait && viewportH <= 540;
 
-  const colGap = isPortrait ? 0.08 : 0.16;
+  const colGap = isPortrait ? 0.08 : isCompactMobileLandscape ? 0.14 : 0.16;
   const colPitch = CARD_WIDTH + colGap;
   const startX = -3 * colPitch; // 7 columns centered at X = 0
 
-  const topRowZ = isPortrait ? -4.05 : -2.22;
-  const tableauStartZ = isPortrait ? -2.2 : -0.46;
-  const tableauMaxZ = isPortrait ? 4.75 : 3.15;
+  const topRowZ = isPortrait ? -4.05 : isCompactMobileLandscape ? -2.05 : -2.22;
+  const tableauStartZ = isPortrait ? -2.2 : isCompactMobileLandscape ? -0.35 : -0.46;
+  const tableauMaxZ = isPortrait ? 4.75 : isCompactMobileLandscape ? 2.95 : 3.15;
 
   const zones = {} as Record<ZoneId, ZoneAnchor>;
 
@@ -86,10 +87,11 @@ export function computeKlondikeLayout(viewportW: number, viewportH: number): Boa
     };
   }
 
-  // Bring camera closer so cards feel large, bold, and fill the play surface generously
-  const boardWidth = 7 * CARD_WIDTH + 6 * colGap + (isPortrait ? 0.34 : 0.52);
-  const boardHeight = isPortrait ? 10.1 : 6.95;
-  const centerZ = isPortrait ? 0.35 : 0.36;
+  // On compact mobile landscape, side rails take left/right margins and top/bottom are 100% free!
+  const boardWidth =
+    7 * CARD_WIDTH + 6 * colGap + (isPortrait ? 0.34 : isCompactMobileLandscape ? 2.3 : 0.52);
+  const boardHeight = isPortrait ? 10.1 : isCompactMobileLandscape ? 6.15 : 6.95;
+  const centerZ = isPortrait ? 0.35 : isCompactMobileLandscape ? 0.42 : 0.36;
 
   const fov = isPortrait ? 38 : 36;
   const halfVFov = Math.tan(THREE.MathUtils.degToRad(fov / 2));
@@ -100,7 +102,7 @@ export function computeKlondikeLayout(viewportW: number, viewportH: number): Boa
   const dist = Math.max(distW, distH);
 
   // Subtle 3D tilt angle for tactile depth without hurting touch precision
-  const tiltRad = THREE.MathUtils.degToRad(isPortrait ? 7 : 12);
+  const tiltRad = THREE.MathUtils.degToRad(isPortrait ? 7 : isCompactMobileLandscape ? 9 : 12);
   const camY = Math.cos(tiltRad) * dist;
   const camZ = centerZ + Math.sin(tiltRad) * dist;
 

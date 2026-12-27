@@ -1,4 +1,4 @@
-import { createIcons, LayoutGrid, Settings, Undo2, Lightbulb, RotateCw, Sparkles, X, Play, ExternalLink } from 'lucide';
+import { createIcons, LayoutGrid, Settings, Undo2, Lightbulb, RotateCw, Sparkles, X, Play, ExternalLink, Maximize2 } from 'lucide';
 import { GAME_CATALOG } from '../engine/types';
 import { CardBackId, TableThemeId, UserSettings } from '../platform/platform';
 import { TABLE_THEMES } from '../render3d/TableThemes';
@@ -27,6 +27,7 @@ export class UIManager {
   private modalHost!: HTMLElement;
   private splashEl!: HTMLElement;
   private splashStartBtn!: HTMLButtonElement;
+  private fpsEl!: HTMLElement;
   private toastTimer = 0;
 
   constructor(root: HTMLElement, initialSettings: UserSettings, callbacks: UICallbacks) {
@@ -106,12 +107,16 @@ export class UIManager {
         </div>
 
         <div class="hud-right">
+          <button class="icon-btn liquid-glass" id="btn-fullscreen" title="Tam Ekran" aria-label="Tam Ekran">
+            <i data-lucide="maximize-2"></i>
+          </button>
           <button class="icon-btn liquid-glass" id="btn-settings" title="Ayarlar" aria-label="Ayarlar">
             <i data-lucide="settings"></i>
           </button>
         </div>
       </header>
 
+      <div class="fps-badge liquid-glass" id="fps-badge" aria-label="FPS">-- FPS</div>
       <div class="toast liquid-glass" id="toast"></div>
       <div id="modal-host"></div>
 
@@ -138,7 +143,7 @@ export class UIManager {
     `;
 
     createIcons({
-      icons: { LayoutGrid, Settings, Undo2, Lightbulb, RotateCw, Sparkles, X, Play, ExternalLink },
+      icons: { LayoutGrid, Settings, Undo2, Lightbulb, RotateCw, Sparkles, X, Play, ExternalLink, Maximize2 },
     });
 
     this.scoreEl = this.root.querySelector('#stat-score')!;
@@ -150,12 +155,22 @@ export class UIManager {
     this.modalHost = this.root.querySelector('#modal-host')!;
     this.splashEl = this.root.querySelector('#splash-screen')!;
     this.splashStartBtn = this.root.querySelector('#btn-splash-start')!;
+    this.fpsEl = this.root.querySelector('#fps-badge')!;
 
     this.splashStartBtn.addEventListener('click', () => {
+      // Request fullscreen on mobile browsers that support it for native-app feel
+      const docEl = document.documentElement as HTMLElement & {
+        webkitRequestFullscreen?: () => Promise<void>;
+      };
+      if (/Android/i.test(navigator.userAgent) && !document.fullscreenElement) {
+        docEl.requestFullscreen?.().catch(() => {});
+      }
       this.splashEl.classList.add('splash-exit');
       this.callbacks.onStartFromSplash();
       setTimeout(() => this.splashEl.remove(), 520);
     });
+
+    this.root.querySelector('#btn-fullscreen')!.addEventListener('click', () => this.toggleFullscreen());
 
     this.root.querySelector('#btn-menu')!.addEventListener('click', () => this.openGamesModal());
     this.root.querySelector('#btn-settings')!.addEventListener('click', () => this.openSettingsModal());
@@ -205,8 +220,45 @@ export class UIManager {
     }, 2200);
   }
 
+  updateFps(fps: number): void {
+    this.fpsEl.textContent = `${fps} FPS`;
+    this.fpsEl.classList.toggle('fps-good', fps >= 50);
+    this.fpsEl.classList.toggle('fps-mid', fps >= 30 && fps < 50);
+    this.fpsEl.classList.toggle('fps-low', fps < 30);
+  }
+
+  private toggleFullscreen(): void {
+    const docEl = document.documentElement as HTMLElement & {
+      webkitRequestFullscreen?: () => Promise<void>;
+    };
+    if (document.fullscreenElement) {
+      document.exitFullscreen().catch(() => {});
+    } else if (docEl.requestFullscreen) {
+      docEl.requestFullscreen().catch(() => {
+        this.showToast('iPhone tam ekran: Paylaş → Ana Ekrana Ekle');
+      });
+    } else if (docEl.webkitRequestFullscreen) {
+      docEl.webkitRequestFullscreen().catch(() => {
+        this.showToast('iPhone tam ekran: Paylaş → Ana Ekrana Ekle');
+      });
+    } else {
+      this.showToast('Tam ekran app için: Paylaş → Ana Ekrana Ekle');
+    }
+  }
+
   closeModal(): void {
-    this.modalHost.innerHTML = '';
+    const backdrop = this.modalHost.querySelector('.modal-backdrop');
+    if (!backdrop) {
+      this.modalHost.innerHTML = '';
+      return;
+    }
+    if (backdrop.classList.contains('closing')) return;
+    backdrop.classList.add('closing');
+    window.setTimeout(() => {
+      if (this.modalHost.contains(backdrop)) {
+        this.modalHost.innerHTML = '';
+      }
+    }, 220);
   }
 
   openGamesModal(): void {
