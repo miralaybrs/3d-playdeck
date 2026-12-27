@@ -16,14 +16,14 @@ export interface UserSettings {
 }
 
 export const DEFAULT_SETTINGS: UserSettings = {
-  theme: 'fon_04',
+  theme: 'fon_03',
   cardBack: 'back_red',
   drawCount: 1,
   soundEnabled: true,
   hapticsEnabled: true,
 };
 
-const SETTINGS_KEY = 'cini_masa_settings_v1';
+const SETTINGS_KEY = 'playdeck3d_settings_v2';
 
 export class PlatformService {
   readonly isNative = Capacitor.isNativePlatform();

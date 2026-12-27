@@ -158,12 +158,12 @@ export class UIManager {
     this.fpsEl = this.root.querySelector('#fps-badge')!;
 
     this.splashStartBtn.addEventListener('click', () => {
-      // Request fullscreen on mobile browsers that support it for native-app feel
+      // Request fullscreen on any device/browser that supports Fullscreen API
       const docEl = document.documentElement as HTMLElement & {
         webkitRequestFullscreen?: () => Promise<void>;
       };
-      if (/Android/i.test(navigator.userAgent) && !document.fullscreenElement) {
-        docEl.requestFullscreen?.().catch(() => {});
+      if (!document.fullscreenElement) {
+        (docEl.requestFullscreen?.() ?? docEl.webkitRequestFullscreen?.())?.catch(() => {});
       }
       this.splashEl.classList.add('splash-exit');
       this.callbacks.onStartFromSplash();

@@ -70,7 +70,7 @@ export class SceneManager {
   private hintZoneUntil = 0;
 
   private layout: BoardLayout;
-  private currentTheme: TableThemeId = 'fon_04';
+  private currentTheme: TableThemeId = 'fon_03';
   private currentCardBack: CardBackId = 'back_red';
 
   private raycaster = new THREE.Raycaster();
@@ -141,6 +141,7 @@ export class SceneManager {
     this.resizeObserver = new ResizeObserver(() => this.handleResize());
     this.resizeObserver.observe(this.container);
     window.addEventListener('resize', () => this.handleResize());
+    document.addEventListener('fullscreenchange', () => setTimeout(() => this.handleResize(), 80));
     window.addEventListener('orientationchange', () => setTimeout(() => this.handleResize(), 140));
 
     this.startLoop();

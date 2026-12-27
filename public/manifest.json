@@ -3,7 +3,7 @@
   "short_name": "3D PlayDeck",
   "description": "3D WebGL Kart Oyunları — Solitaire, Pişti, Batak, 51 ve Fal",
   "start_url": "./",
-  "display": "fullscreen",
+  "display": "standalone",
   "orientation": "landscape",
   "background_color": "#061812",
   "theme_color": "#061812",

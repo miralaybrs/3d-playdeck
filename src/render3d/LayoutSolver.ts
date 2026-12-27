@@ -42,17 +42,28 @@ export interface BoardLayout {
 }
 
 export function computeKlondikeLayout(viewportW: number, viewportH: number): BoardLayout {
-  const aspect = Math.max(0.35, viewportW / Math.max(1, viewportH));
+  const safeW = Math.max(240, viewportW);
+  const safeH = Math.max(220, viewportH);
+  const aspect = Math.max(0.35, safeW / safeH);
   const isPortrait = aspect < 0.98;
-  const isCompactMobileLandscape = !isPortrait && viewportH <= 540;
+  const isCompactMobileLandscape = !isPortrait && safeH <= 540;
+
+  // Exact pixel safe-insets reserved for UI controls so cards NEVER touch any HUD element!
+  const insetTop = isCompactMobileLandscape ? 10 : 78;
+  const insetBottom = isCompactMobileLandscape ? 10 : 80;
+  const insetLeft = isCompactMobileLandscape ? 78 : 20;
+  const insetRight = isCompactMobileLandscape ? 78 : 20;
+
+  const usableWFrac = Math.max(0.45, (safeW - insetLeft - insetRight) / safeW);
+  const usableHFrac = Math.max(0.45, (safeH - insetTop - insetBottom) / safeH);
 
   const colGap = isPortrait ? 0.08 : isCompactMobileLandscape ? 0.14 : 0.16;
   const colPitch = CARD_WIDTH + colGap;
   const startX = -3 * colPitch; // 7 columns centered at X = 0
 
-  const topRowZ = isPortrait ? -4.05 : isCompactMobileLandscape ? -2.05 : -2.22;
-  const tableauStartZ = isPortrait ? -2.2 : isCompactMobileLandscape ? -0.35 : -0.46;
-  const tableauMaxZ = isPortrait ? 4.75 : isCompactMobileLandscape ? 2.95 : 3.15;
+  const topRowZ = isPortrait ? -3.8 : -2.18;
+  const tableauStartZ = isPortrait ? -1.95 : -0.42;
+  const tableauMaxZ = isPortrait ? 4.35 : 3.05;
 
   const zones = {} as Record<ZoneId, ZoneAnchor>;
 
@@ -87,19 +98,26 @@ export function computeKlondikeLayout(viewportW: number, viewportH: number): Boa
     };
   }
 
-  // On compact mobile landscape, side rails take left/right margins and top/bottom are 100% free!
-  const boardWidth =
-    7 * CARD_WIDTH + 6 * colGap + (isPortrait ? 0.34 : isCompactMobileLandscape ? 2.3 : 0.52);
-  const boardHeight = isPortrait ? 10.1 : isCompactMobileLandscape ? 6.15 : 6.95;
-  const centerZ = isPortrait ? 0.35 : isCompactMobileLandscape ? 0.42 : 0.36;
+  // Exact 3D bounding box of the card playfield (from top of topRow cards to bottom of tableauMaxZ)
+  const minZ = topRowZ - CARD_HEIGHT * 0.52;
+  const maxZ = tableauMaxZ + CARD_HEIGHT * 0.12;
+  const boardWidth = 7 * CARD_WIDTH + 6 * colGap + 0.18;
+  const boardHeight = maxZ - minZ;
+  const boardCenterZ = (minZ + maxZ) / 2;
 
   const fov = isPortrait ? 38 : 36;
   const halfVFov = Math.tan(THREE.MathUtils.degToRad(fov / 2));
   const halfHFov = halfVFov * aspect;
 
-  const distW = boardWidth / 2 / halfHFov;
-  const distH = boardHeight / 2 / halfVFov;
+  // Solve exact camera distance so the entire card playfield fits 100% inside the UI-free safe rect!
+  const distW = boardWidth / 2 / (halfHFov * usableWFrac);
+  const distH = boardHeight / 2 / (halfVFov * usableHFrac);
   const dist = Math.max(distW, distH);
+
+  // Subtle vertical offset when top/bottom UI insets are asymmetric
+  const visHeightAtDist = 2 * dist * halfVFov;
+  const yBiasFrac = (insetTop - insetBottom) / (2 * safeH);
+  const centerZ = boardCenterZ - yBiasFrac * visHeightAtDist;
 
   // Subtle 3D tilt angle for tactile depth without hurting touch precision
   const tiltRad = THREE.MathUtils.degToRad(isPortrait ? 7 : isCompactMobileLandscape ? 9 : 12);
