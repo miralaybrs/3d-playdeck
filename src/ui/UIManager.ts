@@ -1,9 +1,10 @@
-import { createIcons, LayoutGrid, Settings, Undo2, Lightbulb, RotateCw, Sparkles, X } from 'lucide';
+import { createIcons, LayoutGrid, Settings, Undo2, Lightbulb, RotateCw, Sparkles, X, Play, ExternalLink } from 'lucide';
 import { GAME_CATALOG } from '../engine/types';
 import { CardBackId, TableThemeId, UserSettings } from '../platform/platform';
 import { TABLE_THEMES } from '../render3d/TableThemes';
 
 export interface UICallbacks {
+  onStartFromSplash: () => void;
   onUndo: () => void;
   onHint: () => void;
   onNewDeal: () => void;
@@ -24,7 +25,8 @@ export class UIManager {
   private autoBtn!: HTMLButtonElement;
   private toastEl!: HTMLElement;
   private modalHost!: HTMLElement;
-  private loadingEl!: HTMLElement;
+  private splashEl!: HTMLElement;
+  private splashStartBtn!: HTMLButtonElement;
   private toastTimer = 0;
 
   constructor(root: HTMLElement, initialSettings: UserSettings, callbacks: UICallbacks) {
@@ -34,12 +36,47 @@ export class UIManager {
     this.renderBase();
   }
 
+  private buildFallingCardsHtml(): string {
+    const sampleCards = [
+      'S_1', 'H_13', 'D_12', 'C_11', 'H_1', 'S_13', 'D_1', 'C_13',
+      'H_12', 'S_11', 'D_13', 'C_1', 'back_red', 'back_blue', 'H_10',
+      'S_12', 'D_11', 'C_12', 'H_11', 'S_10', 'back_red', 'back_blue',
+    ];
+    // 3 camera depth planes: far (blurred small), mid (razor-sharp hero), near (bokeh foreground)
+    return sampleCards
+      .map((cardKey, idx) => {
+        const layer = idx % 3 === 0 ? 'near' : idx % 3 === 1 ? 'mid' : 'far';
+        const left = ((idx * 17 + 7) % 94) + 3;
+        const duration = layer === 'near' ? 7.5 + (idx % 4) * 1.1 : layer === 'mid' ? 10.5 + (idx % 5) * 1.3 : 14 + (idx % 5) * 1.5;
+        const delay = -((idx * 1.37) % duration);
+        const spin = idx % 2 === 0 ? 1 : -1;
+        return `
+          <div class="falling-card layer-${layer}" style="left:${left}%; animation-duration:${duration}s; animation-delay:${delay}s; --spin-dir:${spin};">
+            <img src="./cards/${cardKey}.svg" alt="" draggable="false" />
+          </div>
+        `;
+      })
+      .join('');
+  }
+
   private renderBase(): void {
     this.root.innerHTML = `
-      <div class="loading-overlay" id="loading-overlay">
-        <div class="loading-spinner"></div>
-        <h1 class="brand-title" style="font-size: 1.35rem;">ÇİNİ MASA</h1>
-        <span style="font-size: 0.82rem; color: #94a3b8;">3D Kart Masası Hazırlanıyor…</span>
+      <div class="splash-screen" id="splash-screen">
+        <div class="splash-cards-stage" aria-hidden="true">
+          ${this.buildFallingCardsHtml()}
+        </div>
+        <div class="splash-vignette"></div>
+        <div class="splash-center">
+          <div class="splash-logo-wrap">
+            <div class="splash-logo-halo"></div>
+            <img class="splash-logo" src="./logo.png" alt="3D PlayDeck Card Games" draggable="false" />
+          </div>
+          <button class="splash-start-btn liquid-glass" id="btn-splash-start" disabled>
+            <i data-lucide="play"></i>
+            <span id="splash-btn-label">YÜKLENİYOR…</span>
+          </button>
+          <div class="splash-credit">HAKAN GERMAN · www.markadestek.com</div>
+        </div>
       </div>
 
       <header class="hud-top">
@@ -48,7 +85,7 @@ export class UIManager {
             <i data-lucide="layout-grid"></i>
           </button>
           <div class="brand-pill liquid-glass">
-            <h1 class="brand-title">ÇİNİ MASA</h1>
+            <h1 class="brand-title">3D PLAYDECK</h1>
             <span class="brand-sub" id="game-subtitle">Klondike Solitaire · 1 Kart</span>
           </div>
         </div>
@@ -101,7 +138,7 @@ export class UIManager {
     `;
 
     createIcons({
-      icons: { LayoutGrid, Settings, Undo2, Lightbulb, RotateCw, Sparkles, X },
+      icons: { LayoutGrid, Settings, Undo2, Lightbulb, RotateCw, Sparkles, X, Play, ExternalLink },
     });
 
     this.scoreEl = this.root.querySelector('#stat-score')!;
@@ -111,7 +148,14 @@ export class UIManager {
     this.autoBtn = this.root.querySelector('#btn-auto')!;
     this.toastEl = this.root.querySelector('#toast')!;
     this.modalHost = this.root.querySelector('#modal-host')!;
-    this.loadingEl = this.root.querySelector('#loading-overlay')!;
+    this.splashEl = this.root.querySelector('#splash-screen')!;
+    this.splashStartBtn = this.root.querySelector('#btn-splash-start')!;
+
+    this.splashStartBtn.addEventListener('click', () => {
+      this.splashEl.classList.add('splash-exit');
+      this.callbacks.onStartFromSplash();
+      setTimeout(() => this.splashEl.remove(), 520);
+    });
 
     this.root.querySelector('#btn-menu')!.addEventListener('click', () => this.openGamesModal());
     this.root.querySelector('#btn-settings')!.addEventListener('click', () => this.openSettingsModal());
@@ -121,9 +165,10 @@ export class UIManager {
     this.root.querySelector('#btn-new')!.addEventListener('click', () => this.callbacks.onNewDeal());
   }
 
-  hideLoading(): void {
-    this.loadingEl.classList.add('fade-out');
-    setTimeout(() => this.loadingEl.remove(), 420);
+  setSplashReady(): void {
+    this.splashStartBtn.disabled = false;
+    const lbl = this.root.querySelector('#splash-btn-label');
+    if (lbl) lbl.textContent = 'BAŞLA';
   }
 
   updateHUD(params: {
@@ -286,10 +331,19 @@ export class UIManager {
               <button class="toggle-switch ${this.settings.hapticsEnabled ? 'on' : ''}" id="toggle-haptics" aria-label="Titreşim"></button>
             </div>
           </div>
+
+          <div class="settings-credits">
+            <div class="credits-brand">3D PlayDeck</div>
+            <div class="credits-author">HAKAN GERMAN</div>
+            <a class="credits-link" href="https://www.markadestek.com" target="_blank" rel="noopener noreferrer">
+              <span>www.markadestek.com</span>
+              <i data-lucide="external-link"></i>
+            </a>
+          </div>
         </div>
       </div>
     `;
-    createIcons({ icons: { X } });
+    createIcons({ icons: { X, ExternalLink } });
 
     this.modalHost.querySelector('#modal-close')!.addEventListener('click', () => this.closeModal());
     this.modalHost.querySelector('#modal-backdrop')!.addEventListener('click', (e) => {

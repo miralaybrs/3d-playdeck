@@ -40,6 +40,9 @@ class CardMasterApp {
     const uiRoot = document.getElementById('ui-layer')!;
 
     this.ui = new UIManager(uiRoot, this.settings, {
+      onStartFromSplash: () => {
+        void this.startNewGame();
+      },
       onUndo: () => this.handleUndo(),
       onHint: () => this.handleHint(),
       onNewDeal: () => this.startNewGame(),
@@ -59,6 +62,7 @@ class CardMasterApp {
       onGetValidDropZones: (cardId) => this.getValidDropZones(cardId),
       onGetDropTargetCard: (zoneId) => this.getDropTargetCard(zoneId),
       onDropStack: (cardIds, zone) => this.handleDrop(cardIds, zone),
+      onDealCardSound: () => this.sound.playCardSlide(),
     });
 
     this.scene.setTheme(this.settings.theme);
@@ -70,8 +74,8 @@ class CardMasterApp {
       }
     });
 
-    await this.startNewGame();
-    this.ui.hideLoading();
+    // Ready on splash screen — cards deal dramatically the moment user clicks BAŞLA!
+    this.ui.setSplashReady();
   }
 
   private async startNewGame(seed = randomSeed()): Promise<void> {

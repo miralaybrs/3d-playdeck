@@ -1,8 +1,8 @@
 import type { CapacitorConfig } from '@capacitor/cli';
 
 const config: CapacitorConfig = {
-  appId: 'com.cinimasa.cardmaster',
-  appName: 'Çini Masa',
+  appId: 'com.markadestek.playdeck3d',
+  appName: '3D PlayDeck',
   webDir: 'dist',
   server: {
     androidScheme: 'https',

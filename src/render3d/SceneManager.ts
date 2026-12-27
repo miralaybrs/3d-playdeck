@@ -31,6 +31,7 @@ export interface SceneCallbacks {
   onGetValidDropZones: (cardId: string) => ZoneId[];
   onGetDropTargetCard: (zoneId: ZoneId) => string | null;
   onDropStack: (cardIds: string[], targetZone: ZoneId) => boolean;
+  onDealCardSound?: () => void;
 }
 
 interface ActiveDrag {
@@ -366,7 +367,52 @@ export class SceneManager {
     const transforms = computeKlondikeCardTransforms(state, this.layout);
     const stockPos = this.layout.zones.stock.position;
 
-    let dealIndex = 0;
+    if (options?.isNewDeal) {
+      // 1. Place all 52 cards neatly stacked face-down in Stock first
+      let stockIdx = 0;
+      for (const [cardId, target] of transforms.entries()) {
+        const card3d = this.cards.get(cardId);
+        if (!card3d) continue;
+        gsap.killTweensOf(card3d.group.position);
+        gsap.killTweensOf(card3d.body.rotation);
+        card3d.zone = target.zone;
+
+        if (target.zone === 'stock') {
+          card3d.group.position.copy(target.position);
+          card3d.setFaceUpImmediate(false);
+          card3d.setElevationShadow(0);
+        } else {
+          card3d.group.position.set(
+            stockPos.x - stockIdx * 0.0015,
+            0.22 + stockIdx * 0.008,
+            stockPos.z - stockIdx * 0.001
+          );
+          card3d.setFaceUpImmediate(false);
+          stockIdx++;
+        }
+      }
+
+      // 2. Deal tableau cards in authentic casino round-robin order (row by row across columns 0..6)
+      const dealQueue: { card3d: Card3D; target: { position: THREE.Vector3; faceUp: boolean } }[] = [];
+      for (let row = 0; row < 7; row++) {
+        for (let col = row; col < 7; col++) {
+          const card = state.tableau[col][row];
+          if (!card) continue;
+          const card3d = this.cards.get(card.id);
+          const target = transforms.get(card.id);
+          if (card3d && target) {
+            dealQueue.push({ card3d, target });
+          }
+        }
+      }
+
+      dealQueue.forEach(({ card3d, target }, idx) => {
+        const delay = 0.08 + idx * 0.048;
+        this.animateDealCard(card3d, target.position, target.faceUp, 0.42, delay, idx % 2 === 0);
+      });
+      return;
+    }
+
     for (const [cardId, target] of transforms.entries()) {
       const card3d = this.cards.get(cardId);
       if (!card3d) continue;
@@ -384,24 +430,58 @@ export class SceneManager {
         continue;
       }
 
-      if (options?.isNewDeal) {
-        // Start from stock and deal cleanly in a staggered 3D arc
-        card3d.group.position.set(stockPos.x, 0.12, stockPos.z);
-        card3d.setFaceUpImmediate(false);
-        const delay = target.zone === 'stock' ? 0 : Math.min(0.65, dealIndex * 0.022);
-        if (target.zone !== 'stock') dealIndex++;
-        this.animateCardFlight(card3d, target.position, target.faceUp, 0.34, delay);
+      const moved = card3d.group.position.distanceTo(target.position) > 0.015;
+      const flipped = card3d.faceUp !== target.faceUp;
+      if (moved || flipped) {
+        this.animateCardFlight(card3d, target.position, target.faceUp, moved ? 0.24 : 0.2, 0);
       } else {
-        const moved = card3d.group.position.distanceTo(target.position) > 0.015;
-        const flipped = card3d.faceUp !== target.faceUp;
-        if (moved || flipped) {
-          this.animateCardFlight(card3d, target.position, target.faceUp, moved ? 0.24 : 0.2, 0);
-        } else {
-          card3d.group.position.copy(target.position);
-          card3d.setElevationShadow(0);
-        }
+        card3d.group.position.copy(target.position);
+        card3d.setElevationShadow(0);
       }
     }
+  }
+
+  private animateDealCard(
+    card3d: Card3D,
+    targetPos: THREE.Vector3,
+    targetFaceUp: boolean,
+    duration: number,
+    delay: number,
+    playSound: boolean
+  ): void {
+    const startPos = card3d.group.position.clone();
+    const dist = startPos.distanceTo(targetPos);
+    const arcHeight = Math.min(1.45, Math.max(0.55, dist * 0.19));
+    const startRotZ = Math.PI;
+    const targetRotZ = targetFaceUp ? 0 : Math.PI;
+    card3d.faceUp = targetFaceUp;
+
+    const proxy = { t: 0 };
+    gsap.to(proxy, {
+      t: 1,
+      duration,
+      delay,
+      ease: 'power2.out',
+      onStart: () => {
+        if (playSound) this.callbacks.onDealCardSound?.();
+      },
+      onUpdate: () => {
+        const t = proxy.t;
+        card3d.group.position.x = THREE.MathUtils.lerp(startPos.x, targetPos.x, t);
+        card3d.group.position.z = THREE.MathUtils.lerp(startPos.z, targetPos.z, t);
+        const lift = Math.sin(t * Math.PI) * arcHeight;
+        card3d.group.position.y = THREE.MathUtils.lerp(startPos.y, targetPos.y, t) + lift;
+        // Crisp casino flick spin + flip in the second half of flight
+        const flipT = targetFaceUp ? Math.max(0, (t - 0.35) / 0.65) : 0;
+        card3d.body.rotation.z = THREE.MathUtils.lerp(startRotZ, targetRotZ, flipT);
+        card3d.body.rotation.y = Math.sin(t * Math.PI) * 0.38;
+        card3d.body.rotation.x = Math.sin(t * Math.PI) * -0.14;
+      },
+      onComplete: () => {
+        card3d.group.position.copy(targetPos);
+        card3d.body.rotation.set(0, 0, targetRotZ);
+      },
+    });
   }
 
   private animateCardFlight(
