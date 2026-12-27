@@ -1,0 +1,380 @@
+import { createIcons, LayoutGrid, Settings, Undo2, Lightbulb, RotateCw, Sparkles, X } from 'lucide';
+import { GAME_CATALOG } from '../engine/types';
+import { CardBackId, TableThemeId, UserSettings } from '../platform/platform';
+import { TABLE_THEMES } from '../render3d/TableThemes';
+
+export interface UICallbacks {
+  onUndo: () => void;
+  onHint: () => void;
+  onNewDeal: () => void;
+  onAutoComplete: () => void;
+  onSelectGame: (gameId: string) => void;
+  onUpdateSettings: (patch: Partial<UserSettings>) => void;
+}
+
+export class UIManager {
+  private root: HTMLElement;
+  private callbacks: UICallbacks;
+  private settings: UserSettings;
+
+  private scoreEl!: HTMLElement;
+  private movesEl!: HTMLElement;
+  private timerEl!: HTMLElement;
+  private undoBtn!: HTMLButtonElement;
+  private autoBtn!: HTMLButtonElement;
+  private toastEl!: HTMLElement;
+  private modalHost!: HTMLElement;
+  private loadingEl!: HTMLElement;
+  private toastTimer = 0;
+
+  constructor(root: HTMLElement, initialSettings: UserSettings, callbacks: UICallbacks) {
+    this.root = root;
+    this.settings = { ...initialSettings };
+    this.callbacks = callbacks;
+    this.renderBase();
+  }
+
+  private renderBase(): void {
+    this.root.innerHTML = `
+      <div class="loading-overlay" id="loading-overlay">
+        <div class="loading-spinner"></div>
+        <h1 class="brand-title" style="font-size: 1.35rem;">ÇİNİ MASA</h1>
+        <span style="font-size: 0.82rem; color: #94a3b8;">3D Kart Masası Hazırlanıyor…</span>
+      </div>
+
+      <header class="hud-top">
+        <div class="hud-brand">
+          <button class="icon-btn liquid-glass" id="btn-menu" title="Oyunlar" aria-label="Oyun Menüsü">
+            <i data-lucide="layout-grid"></i>
+          </button>
+          <div class="brand-pill liquid-glass">
+            <h1 class="brand-title">ÇİNİ MASA</h1>
+            <span class="brand-sub" id="game-subtitle">Klondike Solitaire · 1 Kart</span>
+          </div>
+        </div>
+
+        <div class="hud-stats liquid-glass" aria-label="Oyun İstatistikleri">
+          <div class="stat-item">
+            <span class="stat-label">Puan</span>
+            <span class="stat-value accent" id="stat-score">0</span>
+          </div>
+          <div class="stat-item">
+            <span class="stat-label">Hamle</span>
+            <span class="stat-value" id="stat-moves">0</span>
+          </div>
+          <div class="stat-item">
+            <span class="stat-label">Süre</span>
+            <span class="stat-value" id="stat-timer">00:00</span>
+          </div>
+        </div>
+
+        <div class="hud-right">
+          <button class="icon-btn liquid-glass" id="btn-settings" title="Ayarlar" aria-label="Ayarlar">
+            <i data-lucide="settings"></i>
+          </button>
+        </div>
+      </header>
+
+      <div class="toast liquid-glass" id="toast"></div>
+      <div id="modal-host"></div>
+
+      <footer class="hud-bottom">
+        <div class="dock-capsule liquid-glass">
+          <button class="action-btn" id="btn-undo" disabled>
+            <i data-lucide="undo-2"></i>
+            <span>Geri Al</span>
+          </button>
+          <button class="action-btn" id="btn-hint">
+            <i data-lucide="lightbulb"></i>
+            <span>İpucu</span>
+          </button>
+          <button class="action-btn primary hidden" id="btn-auto">
+            <i data-lucide="sparkles"></i>
+            <span>Tamamla</span>
+          </button>
+          <button class="action-btn" id="btn-new">
+            <i data-lucide="rotate-cw"></i>
+            <span>Yeni El</span>
+          </button>
+        </div>
+      </footer>
+    `;
+
+    createIcons({
+      icons: { LayoutGrid, Settings, Undo2, Lightbulb, RotateCw, Sparkles, X },
+    });
+
+    this.scoreEl = this.root.querySelector('#stat-score')!;
+    this.movesEl = this.root.querySelector('#stat-moves')!;
+    this.timerEl = this.root.querySelector('#stat-timer')!;
+    this.undoBtn = this.root.querySelector('#btn-undo')!;
+    this.autoBtn = this.root.querySelector('#btn-auto')!;
+    this.toastEl = this.root.querySelector('#toast')!;
+    this.modalHost = this.root.querySelector('#modal-host')!;
+    this.loadingEl = this.root.querySelector('#loading-overlay')!;
+
+    this.root.querySelector('#btn-menu')!.addEventListener('click', () => this.openGamesModal());
+    this.root.querySelector('#btn-settings')!.addEventListener('click', () => this.openSettingsModal());
+    this.undoBtn.addEventListener('click', () => this.callbacks.onUndo());
+    this.root.querySelector('#btn-hint')!.addEventListener('click', () => this.callbacks.onHint());
+    this.autoBtn.addEventListener('click', () => this.callbacks.onAutoComplete());
+    this.root.querySelector('#btn-new')!.addEventListener('click', () => this.callbacks.onNewDeal());
+  }
+
+  hideLoading(): void {
+    this.loadingEl.classList.add('fade-out');
+    setTimeout(() => this.loadingEl.remove(), 420);
+  }
+
+  updateHUD(params: {
+    score: number;
+    moves: number;
+    canUndo: boolean;
+    canAutoComplete: boolean;
+    drawCount: 1 | 3;
+  }): void {
+    this.scoreEl.textContent = String(params.score);
+    this.movesEl.textContent = String(params.moves);
+    this.undoBtn.disabled = !params.canUndo;
+    this.autoBtn.classList.toggle('hidden', !params.canAutoComplete);
+    const sub = this.root.querySelector('#game-subtitle');
+    if (sub) sub.textContent = `Klondike Solitaire · ${params.drawCount} Kart`;
+  }
+
+  updateTimer(seconds: number): void {
+    const m = Math.floor(seconds / 60);
+    const s = seconds % 60;
+    this.timerEl.textContent = `${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}`;
+  }
+
+  syncSettings(settings: UserSettings): void {
+    this.settings = { ...settings };
+  }
+
+  showToast(message: string): void {
+    this.toastEl.textContent = message;
+    this.toastEl.classList.add('show');
+    window.clearTimeout(this.toastTimer);
+    this.toastTimer = window.setTimeout(() => {
+      this.toastEl.classList.remove('show');
+    }, 2200);
+  }
+
+  closeModal(): void {
+    this.modalHost.innerHTML = '';
+  }
+
+  openGamesModal(): void {
+    const groups: { title: string; category: 'solitaire' | 'table' | 'fortune' }[] = [
+      { title: 'Solitaire Koleksiyonu (1 – 10)', category: 'solitaire' },
+      { title: 'Türk Masa Oyunları (11 – 13)', category: 'table' },
+      { title: 'Fal & Ritüel (14 – 15)', category: 'fortune' },
+    ];
+
+    const sectionsHtml = groups
+      .map((g) => {
+        const items = GAME_CATALOG.filter((item) => item.category === g.category);
+        const tiles = items
+          .map(
+            (item) => `
+            <button class="game-tile ${item.ready ? 'ready' : 'locked'}" style="--game-color: ${item.color};" data-game-id="${item.id}" ${
+              item.ready ? '' : 'disabled'
+            }>
+              <div class="game-tile-icon-wrap">
+                <img class="game-tile-icon" src="${item.iconUrl}" alt="${item.title}" loading="lazy" />
+              </div>
+              <div class="game-tile-body">
+                <div class="game-tile-top">
+                  <span class="game-tile-name">${item.title}</span>
+                  <span class="badge ${item.ready ? 'play' : 'soon'}">${item.ready ? 'Oyna' : 'Yakında'}</span>
+                </div>
+                <span class="game-tile-sub">${item.subtitle}</span>
+              </div>
+            </button>`
+          )
+          .join('');
+        return `<div class="section-heading">${g.title}</div><div class="games-grid">${tiles}</div>`;
+      })
+      .join('');
+
+    this.modalHost.innerHTML = `
+      <div class="modal-backdrop" id="modal-backdrop">
+        <div class="modal-card games-modal-card">
+          <div class="modal-header">
+            <h2 class="modal-title">OYUN SEÇİMİ</h2>
+            <button class="icon-btn liquid-glass" id="modal-close" aria-label="Kapat">
+              <i data-lucide="x"></i>
+            </button>
+          </div>
+          ${sectionsHtml}
+        </div>
+      </div>
+    `;
+    createIcons({ icons: { X } });
+
+    this.modalHost.querySelector('#modal-close')!.addEventListener('click', () => this.closeModal());
+    this.modalHost.querySelector('#modal-backdrop')!.addEventListener('click', (e) => {
+      if (e.target === e.currentTarget) this.closeModal();
+    });
+    this.modalHost.querySelectorAll<HTMLButtonElement>('.game-tile.ready').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const id = btn.dataset.gameId!;
+        this.closeModal();
+        this.callbacks.onSelectGame(id);
+      });
+    });
+  }
+
+  openSettingsModal(): void {
+    const themeEntries = Object.values(TABLE_THEMES);
+    const swatches = themeEntries
+      .map(
+        (t) => `
+        <button class="swatch-btn ${this.settings.theme === t.id ? 'active' : ''}" data-theme="${t.id}">
+          <span class="swatch-thumb" style="background-image: url('${t.imageUrl}');"></span>
+          <span>${t.label}</span>
+        </button>`
+      )
+      .join('');
+
+    this.modalHost.innerHTML = `
+      <div class="modal-backdrop" id="modal-backdrop">
+        <div class="modal-card" style="max-width: 540px;">
+          <div class="modal-header">
+            <h2 class="modal-title">MASA & AYARLAR</h2>
+            <button class="icon-btn liquid-glass" id="modal-close" aria-label="Kapat">
+              <i data-lucide="x"></i>
+            </button>
+          </div>
+
+          <div class="settings-group">
+            <span class="settings-label">Masa Arka Fonu</span>
+            <div class="swatch-row">${swatches}</div>
+          </div>
+
+          <div class="settings-group">
+            <span class="settings-label">Kart Arkası</span>
+            <div class="segmented">
+              <button class="seg-btn ${this.settings.cardBack === 'back_red' ? 'active' : ''}" data-back="back_red">
+                Kırmızı Desen
+              </button>
+              <button class="seg-btn ${this.settings.cardBack === 'back_blue' ? 'active' : ''}" data-back="back_blue">
+                Mavi Desen
+              </button>
+            </div>
+          </div>
+
+          <div class="settings-group">
+            <span class="settings-label">Klondike Çekme Modu (Yeni Elde Geçerli)</span>
+            <div class="segmented">
+              <button class="seg-btn ${this.settings.drawCount === 1 ? 'active' : ''}" data-draw="1">
+                1 Kart Çek
+              </button>
+              <button class="seg-btn ${this.settings.drawCount === 3 ? 'active' : ''}" data-draw="3">
+                3 Kart Çek
+              </button>
+            </div>
+          </div>
+
+          <div class="settings-group">
+            <div class="toggle-row">
+              <span>Kart Ses Efektleri</span>
+              <button class="toggle-switch ${this.settings.soundEnabled ? 'on' : ''}" id="toggle-sound" aria-label="Ses"></button>
+            </div>
+            <div class="toggle-row">
+              <span>Dokunsal Titreşim (Haptik)</span>
+              <button class="toggle-switch ${this.settings.hapticsEnabled ? 'on' : ''}" id="toggle-haptics" aria-label="Titreşim"></button>
+            </div>
+          </div>
+        </div>
+      </div>
+    `;
+    createIcons({ icons: { X } });
+
+    this.modalHost.querySelector('#modal-close')!.addEventListener('click', () => this.closeModal());
+    this.modalHost.querySelector('#modal-backdrop')!.addEventListener('click', (e) => {
+      if (e.target === e.currentTarget) this.closeModal();
+    });
+
+    this.modalHost.querySelectorAll<HTMLButtonElement>('[data-theme]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const theme = btn.dataset.theme as TableThemeId;
+        this.settings.theme = theme;
+        this.callbacks.onUpdateSettings({ theme });
+        this.openSettingsModal();
+      });
+    });
+
+    this.modalHost.querySelectorAll<HTMLButtonElement>('[data-back]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const cardBack = btn.dataset.back as CardBackId;
+        this.settings.cardBack = cardBack;
+        this.callbacks.onUpdateSettings({ cardBack });
+        this.openSettingsModal();
+      });
+    });
+
+    this.modalHost.querySelectorAll<HTMLButtonElement>('[data-draw]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const drawCount = Number(btn.dataset.draw) as 1 | 3;
+        this.settings.drawCount = drawCount;
+        this.callbacks.onUpdateSettings({ drawCount });
+        this.openSettingsModal();
+      });
+    });
+
+    this.modalHost.querySelector('#toggle-sound')!.addEventListener('click', () => {
+      const soundEnabled = !this.settings.soundEnabled;
+      this.settings.soundEnabled = soundEnabled;
+      this.callbacks.onUpdateSettings({ soundEnabled });
+      this.openSettingsModal();
+    });
+
+    this.modalHost.querySelector('#toggle-haptics')!.addEventListener('click', () => {
+      const hapticsEnabled = !this.settings.hapticsEnabled;
+      this.settings.hapticsEnabled = hapticsEnabled;
+      this.callbacks.onUpdateSettings({ hapticsEnabled });
+      this.openSettingsModal();
+    });
+  }
+
+  openWinModal(stats: { score: number; moves: number; timeText: string }): void {
+    this.modalHost.innerHTML = `
+      <div class="modal-backdrop">
+        <div class="modal-card win-card">
+          <div class="win-trophy">🏆</div>
+          <h2 class="modal-title">TEBRİKLER!</h2>
+          <p style="font-size: 0.88rem; color: #cbd5e1; margin: 8px 0 0;">
+            Klondike Solitaire başarıyla tamamlandı.
+          </p>
+          <div class="win-stats">
+            <div class="win-stat-box">
+              <div class="stat-label">Puan</div>
+              <div class="stat-value accent">${stats.score}</div>
+            </div>
+            <div class="win-stat-box">
+              <div class="stat-label">Hamle</div>
+              <div class="stat-value">${stats.moves}</div>
+            </div>
+            <div class="win-stat-box">
+              <div class="stat-label">Süre</div>
+              <div class="stat-value">${stats.timeText}</div>
+            </div>
+          </div>
+          <div style="display:flex; gap:10px; justify-content:center;">
+            <button class="action-btn primary" id="win-new">Yeni Dağıtım</button>
+            <button class="action-btn" id="win-menu">Oyun Seç</button>
+          </div>
+        </div>
+      </div>
+    `;
+    this.modalHost.querySelector('#win-new')!.addEventListener('click', () => {
+      this.closeModal();
+      this.callbacks.onNewDeal();
+    });
+    this.modalHost.querySelector('#win-menu')!.addEventListener('click', () => {
+      this.closeModal();
+      this.openGamesModal();
+    });
+  }
+}
