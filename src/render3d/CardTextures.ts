@@ -39,7 +39,7 @@ export class CardTextureStore {
   }
 
   async preloadDeck(backKey: string): Promise<void> {
-    const keys: string[] = [backKey, 'back_red', 'back_blue'];
+    const keys: string[] = [backKey, 'back_red', 'back_blue', 'joker_red', 'joker_black'];
     const suits = ['S', 'H', 'D', 'C'];
     for (const s of suits) {
       for (let r = 1; r <= 13; r++) {

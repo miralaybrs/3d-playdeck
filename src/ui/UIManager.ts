@@ -1,4 +1,5 @@
 import { createIcons, LayoutGrid, Settings, Undo2, Lightbulb, RotateCw, Sparkles, X, Play, ExternalLink, Maximize2 } from 'lucide';
+import { AdapterHUDInfo } from '../engine/sceneSpec';
 import { GAME_CATALOG } from '../engine/types';
 import { CardBackId, TableThemeId, UserSettings } from '../platform/platform';
 import { TABLE_THEMES } from '../render3d/TableThemes';
@@ -9,6 +10,7 @@ export interface UICallbacks {
   onHint: () => void;
   onNewDeal: () => void;
   onAutoComplete: () => void;
+  onExtraAction: (actionId: string) => void;
   onSelectGame: (gameId: string) => void;
   onUpdateSettings: (patch: Partial<UserSettings>) => void;
 }
@@ -22,7 +24,10 @@ export class UIManager {
   private movesEl!: HTMLElement;
   private timerEl!: HTMLElement;
   private undoBtn!: HTMLButtonElement;
+  private hintBtn!: HTMLButtonElement;
   private autoBtn!: HTMLButtonElement;
+  private bannerEl!: HTMLElement;
+  private extraBarEl!: HTMLElement;
   private toastEl!: HTMLElement;
   private modalHost!: HTMLElement;
   private splashEl!: HTMLElement;
@@ -120,6 +125,8 @@ export class UIManager {
       </header>
 
       <div class="fps-badge liquid-glass" id="fps-badge" aria-label="FPS">-- FPS</div>
+      <div class="context-banner liquid-glass hidden" id="context-banner"></div>
+      <div class="extra-actions-bar hidden" id="extra-actions-bar"></div>
       <div class="toast liquid-glass" id="toast"></div>
       <div id="modal-host"></div>
 
@@ -153,7 +160,10 @@ export class UIManager {
     this.movesEl = this.root.querySelector('#stat-moves')!;
     this.timerEl = this.root.querySelector('#stat-timer')!;
     this.undoBtn = this.root.querySelector('#btn-undo')!;
+    this.hintBtn = this.root.querySelector('#btn-hint')!;
     this.autoBtn = this.root.querySelector('#btn-auto')!;
+    this.bannerEl = this.root.querySelector('#context-banner')!;
+    this.extraBarEl = this.root.querySelector('#extra-actions-bar')!;
     this.toastEl = this.root.querySelector('#toast')!;
     this.modalHost = this.root.querySelector('#modal-host')!;
     this.splashEl = this.root.querySelector('#splash-screen')!;
@@ -189,19 +199,39 @@ export class UIManager {
     if (lbl) lbl.textContent = 'BAŞLA';
   }
 
-  updateHUD(params: {
-    score: number;
-    moves: number;
-    canUndo: boolean;
-    canAutoComplete: boolean;
-    drawCount: 1 | 3;
-  }): void {
-    this.scoreEl.textContent = String(params.score);
-    this.movesEl.textContent = String(params.moves);
-    this.undoBtn.disabled = !params.canUndo;
-    this.autoBtn.classList.toggle('hidden', !params.canAutoComplete);
+  updateHUD(info: AdapterHUDInfo): void {
+    this.scoreEl.textContent = String(info.score);
+    this.movesEl.textContent = String(info.moves);
+    this.undoBtn.disabled = !info.canUndo;
+    this.hintBtn.classList.toggle('hidden', !info.canHint);
+    this.autoBtn.classList.toggle('hidden', !info.canAutoComplete);
     const sub = this.root.querySelector('#game-subtitle');
-    if (sub) sub.textContent = `Klondike Solitaire · ${params.drawCount} Kart`;
+    if (sub) sub.textContent = info.subtitle;
+
+    if (info.bannerText) {
+      this.bannerEl.textContent = info.bannerText;
+      this.bannerEl.classList.remove('hidden');
+    } else {
+      this.bannerEl.classList.add('hidden');
+    }
+
+    if (info.extraActions && info.extraActions.length > 0) {
+      this.extraBarEl.innerHTML = info.extraActions
+        .map(
+          (a) =>
+            `<button class="action-btn liquid-glass ${a.primary ? 'primary' : ''}" data-extra-id="${a.id}" ${
+              a.disabled ? 'disabled' : ''
+            }>${a.label}</button>`
+        )
+        .join('');
+      this.extraBarEl.classList.remove('hidden');
+      this.extraBarEl.querySelectorAll<HTMLButtonElement>('[data-extra-id]').forEach((btn) => {
+        btn.addEventListener('click', () => this.callbacks.onExtraAction(btn.dataset.extraId!));
+      });
+    } else {
+      this.extraBarEl.innerHTML = '';
+      this.extraBarEl.classList.add('hidden');
+    }
   }
 
   updateTimer(seconds: number): void {
@@ -447,14 +477,23 @@ export class UIManager {
     });
   }
 
-  openWinModal(stats: { score: number; moves: number; timeText: string }): void {
+  openWinModal(stats: {
+    score: number;
+    moves: number;
+    timeText: string;
+    title?: string;
+    subtitle?: string;
+    won?: boolean;
+  }): void {
+    const title = stats.title ?? (stats.won === false ? 'OYUN BİTTİ' : 'TEBRİKLER!');
+    const subtitle = (stats.subtitle ?? 'Oyun başarıyla tamamlandı!').replace(/\n/g, '<br/>');
     this.modalHost.innerHTML = `
       <div class="modal-backdrop">
         <div class="modal-card win-card">
-          <div class="win-trophy">🏆</div>
-          <h2 class="modal-title">TEBRİKLER!</h2>
-          <p style="font-size: 0.88rem; color: #cbd5e1; margin: 8px 0 0;">
-            Klondike Solitaire başarıyla tamamlandı.
+          <div class="win-trophy">${stats.won === false ? '🃏' : '🏆'}</div>
+          <h2 class="modal-title">${title}</h2>
+          <p style="font-size: 0.9rem; color: #e2e8f0; margin: 10px 0 0; line-height: 1.45;">
+            ${subtitle}
           </p>
           <div class="win-stats">
             <div class="win-stat-box">

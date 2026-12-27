@@ -349,6 +349,38 @@ body,
   color: #fb7185;
 }
 
+/* --- CONTEXT BANNER & GAME-SPECIFIC EXTRA ACTIONS --- */
+.context-banner {
+  position: absolute;
+  top: calc(70px + var(--safe-top));
+  left: 50%;
+  transform: translateX(-50%);
+  max-width: min(680px, 88vw);
+  padding: 7px 18px;
+  border-radius: 999px;
+  font-size: 0.82rem;
+  font-weight: 400;
+  color: #f8fafc;
+  text-align: center;
+  z-index: 24;
+  pointer-events: none;
+  text-shadow: 0 1px 6px rgba(0, 0, 0, 0.55);
+}
+
+.extra-actions-bar {
+  position: absolute;
+  bottom: calc(74px + var(--safe-bottom));
+  left: 50%;
+  transform: translateX(-50%);
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 8px;
+  z-index: 26;
+  pointer-events: auto;
+  max-width: 90vw;
+}
+
 /* --- TOAST --- */
 .toast {
   position: fixed;

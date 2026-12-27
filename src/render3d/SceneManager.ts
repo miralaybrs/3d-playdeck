@@ -1,8 +1,8 @@
 import * as THREE from 'three';
 import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js';
 import gsap from 'gsap';
-import { Card, getCardTextureKey } from '../engine/types';
-import { KlondikeState } from '../games/solitaire/klondike';
+import { getCardTextureKey } from '../engine/types';
+import { SlotSpec, UniversalBoardSpec } from '../engine/sceneSpec';
 import { CardBackId, TableThemeId } from '../platform/platform';
 import {
   CARD_HEIGHT,
@@ -13,24 +13,18 @@ import {
 } from './CardMesh';
 import { CardTextureStore } from './CardTextures';
 import {
-  BoardLayout,
-  computeKlondikeCardTransforms,
-  computeKlondikeLayout,
-  ZoneId,
-} from './LayoutSolver';
-import {
   createSlotMarkerTexture,
   loadTableBackgroundTexture,
   TABLE_THEMES,
 } from './TableThemes';
 
 export interface SceneCallbacks {
-  onTapStock: () => void;
+  onTapSlot: (slotId: string) => void;
   onTapCard: (cardId: string) => void;
   onGetDraggableStack: (cardId: string) => string[];
-  onGetValidDropZones: (cardId: string) => ZoneId[];
-  onGetDropTargetCard: (zoneId: ZoneId) => string | null;
-  onDropStack: (cardIds: string[], targetZone: ZoneId) => boolean;
+  onGetValidDropZones: (cardId: string) => string[];
+  onGetDropTargetCard: (zoneId: string) => string | null;
+  onDropStack: (cardIds: string[], targetZone: string) => boolean;
   onDealCardSound?: () => void;
 }
 
@@ -40,10 +34,10 @@ interface ActiveDrag {
   startTime: number;
   isDragging: boolean;
   grabOffset: THREE.Vector3;
-  validZones: ZoneId[];
-  targetCards: Map<ZoneId, string>;
+  validZones: string[];
+  targetCards: Map<string, string>;
   targetCardBaseY: Map<string, number>;
-  emptyValidZones: ZoneId[];
+  emptyValidZones: string[];
   targetWorldPos: THREE.Vector3;
   smoothWorldPos: THREE.Vector3;
   swayZ: number;
@@ -74,23 +68,25 @@ export class SceneManager {
 
   private feltMesh!: THREE.Mesh;
   private feltMat!: THREE.MeshStandardMaterial;
-  private woodMat!: THREE.MeshStandardMaterial;
-  private goldMat!: THREE.MeshStandardMaterial;
 
-  private slotMeshes = new Map<ZoneId, THREE.Mesh>();
-  private highlightMeshes = new Map<ZoneId, THREE.Mesh>();
+  private slotMeshes = new Map<string, THREE.Mesh>();
+  private slotAnchors = new Map<string, SlotSpec>();
+  private highlightMeshes = new Map<string, THREE.Mesh>();
   private cards = new Map<string, Card3D>();
-  private hintZoneId: ZoneId | null = null;
+  private selectedCardIds = new Set<string>();
+
+  private hintZoneId: string | null = null;
   private hintZoneUntil = 0;
 
-  private layout: BoardLayout;
   private currentTheme: TableThemeId = 'fon_03';
   private currentCardBack: CardBackId = 'back_red';
+  private tableauMaxZ = 3.2;
+  private isPortrait = false;
 
   private raycaster = new THREE.Raycaster();
   private dragPlane = new THREE.Plane(new THREE.Vector3(0, 1, 0), -0.55);
   private activeDrag: ActiveDrag | null = null;
-  private hoveredZone: ZoneId | null = null;
+  private hoveredZone: string | null = null;
 
   private rafId = 0;
   private clock = new THREE.Clock();
@@ -102,19 +98,19 @@ export class SceneManager {
   private fpsFrames = 0;
   private fpsLastTime = performance.now();
   private onFpsCallback: ((fps: number) => void) | null = null;
+  private onResizeCallback: (() => void) | null = null;
 
   constructor(container: HTMLElement, callbacks: SceneCallbacks) {
     this.container = container;
     this.callbacks = callbacks;
 
-    // WebGL2 Renderer tuned for mobile + desktop 60fps
     this.renderer = new THREE.WebGLRenderer({
       antialias: true,
       powerPreference: 'high-performance',
       alpha: false,
     });
     this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
-    // Auto-landscape on mobile portrait screens immediately before sizing WebGL
+
     const appEl = document.getElementById('app');
     if (appEl) {
       const shouldAutoLandscape = window.innerWidth < window.innerHeight && window.innerWidth <= 820;
@@ -133,26 +129,21 @@ export class SceneManager {
 
     this.scene = new THREE.Scene();
 
-    // Soft Studio PBR Reflections via RoomEnvironment
     const pmrem = new THREE.PMREMGenerator(this.renderer);
     const envTex = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
     this.scene.environment = envTex;
     this.scene.environmentIntensity = 0.22;
     pmrem.dispose();
 
-    const initW = container.offsetWidth || window.innerWidth;
-    const initH = container.offsetHeight || window.innerHeight;
-    this.layout = computeKlondikeLayout(initW, initH);
-
-    this.camera = new THREE.PerspectiveCamera(this.layout.fov, initW / Math.max(1, initH), 0.1, 100);
-    this.applyCameraImmediate();
+    this.camera = new THREE.PerspectiveCamera(36, w / Math.max(1, h), 0.1, 100);
+    this.camera.position.set(0, 11.5, 2.6);
+    this.camera.lookAt(0, 0, 0.35);
 
     this.textureStore = new CardTextureStore(this.renderer);
 
     this.setupLights();
     this.setupTable();
     this.fitTablePlaneToCamera();
-    this.setupSlots();
     this.bindPointerEvents();
 
     this.resizeObserver = new ResizeObserver(() => this.handleResize());
@@ -164,18 +155,24 @@ export class SceneManager {
     this.startLoop();
   }
 
+  getViewportSize(): { width: number; height: number } {
+    return {
+      width: this.container.offsetWidth || window.innerWidth,
+      height: this.container.offsetHeight || window.innerHeight,
+    };
+  }
+
   private setupLights(): void {
     const hemi = new THREE.HemisphereLight(0xf6efe4, 0x0b1f18, 0.52);
     this.scene.add(hemi);
 
-    // Top-left key light casting one single, natural soft shadow toward bottom-right
     const keyLight = new THREE.DirectionalLight(0xfff5e4, 0.96);
     keyLight.position.set(-3.2, 11.5, -3.5);
     keyLight.castShadow = true;
     keyLight.shadow.mapSize.set(2048, 2048);
     keyLight.shadow.camera.near = 2;
-    keyLight.shadow.camera.far = 26;
-    const d = 8.0;
+    keyLight.shadow.camera.far = 28;
+    const d = 9.5;
     keyLight.shadow.camera.left = -d;
     keyLight.shadow.camera.right = d;
     keyLight.shadow.camera.top = d;
@@ -203,29 +200,13 @@ export class SceneManager {
       envMapIntensity: 0.12,
     });
 
-    // Unit 1x1 plane dynamically scaled to exact visible camera frustum (1:1 1920x1080 cover fit!)
     this.feltMesh = new THREE.Mesh(new THREE.PlaneGeometry(1, 1), this.feltMat);
     this.feltMesh.rotation.x = -Math.PI / 2;
     this.feltMesh.position.y = 0;
     this.feltMesh.receiveShadow = true;
     this.scene.add(this.feltMesh);
-
-    this.woodMat = new THREE.MeshStandardMaterial({
-      color: theme.woodColor,
-      roughness: 0.45,
-      metalness: 0.08,
-    });
-    this.goldMat = new THREE.MeshStandardMaterial({
-      color: theme.accentColor,
-      roughness: 0.28,
-      metalness: 0.85,
-    });
   }
 
-  /**
-   * Scales the 1920x1080 table background plane to match the exact visible frustum at y=0
-   * (CSS background-size: cover) so the full texture & vignette show crisply without zooming in!
-   */
   private fitTablePlaneToCamera(): void {
     if (!this.feltMesh) return;
     this.camera.updateMatrixWorld(true);
@@ -252,7 +233,6 @@ export class SceneManager {
         maxZ = Math.max(maxZ, hit.z);
       }
     }
-
     if (!Number.isFinite(minX)) return;
     const visW = maxX - minX;
     const visH = maxZ - minZ;
@@ -262,10 +242,10 @@ export class SceneManager {
     let planeW: number;
     let planeH: number;
     if (visW / visH > imgAspect) {
-      planeW = visW * 1.02;
+      planeW = visW * 1.04;
       planeH = planeW / imgAspect;
     } else {
-      planeH = visH * 1.02;
+      planeH = visH * 1.04;
       planeW = planeH * imgAspect;
     }
 
@@ -273,44 +253,68 @@ export class SceneManager {
     this.feltMesh.position.set(0, 0, midZ);
   }
 
-  private setupSlots(): void {
+  private syncSlots(slots: SlotSpec[]): void {
     const theme = TABLE_THEMES[this.currentTheme];
+    const desiredIds = new Set(slots.map((s) => s.id));
+
+    // Remove obsolete slots from previous game
+    for (const [id, mesh] of this.slotMeshes.entries()) {
+      if (!desiredIds.has(id)) {
+        this.scene.remove(mesh);
+        (mesh.material as THREE.MeshBasicMaterial).map?.dispose();
+        (mesh.material as THREE.Material).dispose();
+        this.slotMeshes.delete(id);
+        this.slotAnchors.delete(id);
+
+        const hl = this.highlightMeshes.get(id);
+        if (hl) {
+          this.scene.remove(hl);
+          (hl.material as THREE.Material).dispose();
+          this.highlightMeshes.delete(id);
+        }
+      }
+    }
+
     const planeGeo = new THREE.PlaneGeometry(CARD_WIDTH * 1.03, CARD_HEIGHT * 1.03);
     planeGeo.rotateX(-Math.PI / 2);
-
     const hlGeo = getCardShimmerGeometry();
 
-    for (const zone of Object.values(this.layout.zones)) {
-      if (zone.id === 'waste') continue;
+    for (const slot of slots) {
+      const prev = this.slotAnchors.get(slot.id);
+      this.slotAnchors.set(slot.id, slot);
 
-      const mat = new THREE.MeshBasicMaterial({
-        map: createSlotMarkerTexture(zone.label, theme.accentHex),
-        transparent: true,
-        depthWrite: false,
-      });
-      const mesh = new THREE.Mesh(planeGeo, mat);
-      mesh.position.copy(zone.position);
-      mesh.userData.zoneId = zone.id;
-      this.scene.add(mesh);
-      this.slotMeshes.set(zone.id, mesh);
+      let mesh = this.slotMeshes.get(slot.id);
+      if (!mesh) {
+        const mat = new THREE.MeshBasicMaterial({
+          map: createSlotMarkerTexture(slot.label, theme.accentHex),
+          transparent: true,
+          depthWrite: false,
+        });
+        mesh = new THREE.Mesh(planeGeo, mat);
+        mesh.userData.zoneId = slot.id;
+        this.scene.add(mesh);
+        this.slotMeshes.set(slot.id, mesh);
 
-      // Metallic foil sheen overlay matching the exact rounded card silhouette
-      const hlMat = createMetallicShimmerMaterial(theme.accentColor);
-      const hl = new THREE.Mesh(hlGeo, hlMat);
-      hl.position.set(zone.position.x, 0.012, zone.position.z);
-      hl.visible = false;
-      this.scene.add(hl);
-      this.highlightMeshes.set(zone.id, hl);
-    }
-  }
+        const hlMat = createMetallicShimmerMaterial(theme.accentColor);
+        const hl = new THREE.Mesh(hlGeo, hlMat);
+        hl.visible = false;
+        this.scene.add(hl);
+        this.highlightMeshes.set(slot.id, hl);
+      } else if (prev && prev.label !== slot.label) {
+        const mat = mesh.material as THREE.MeshBasicMaterial;
+        mat.map?.dispose();
+        mat.map = createSlotMarkerTexture(slot.label, theme.accentHex);
+        mat.needsUpdate = true;
+      }
 
-  private updateSlotPositions(): void {
-    for (const [id, mesh] of this.slotMeshes.entries()) {
-      const anchor = this.layout.zones[id];
-      if (!anchor) continue;
-      mesh.position.copy(anchor.position);
-      const hl = this.highlightMeshes.get(id);
-      if (hl) hl.position.set(anchor.position.x, 0.008, anchor.position.z);
+      mesh.position.copy(slot.position);
+      mesh.rotation.y = slot.rotationY ?? 0;
+
+      const hl = this.highlightMeshes.get(slot.id);
+      if (hl) {
+        hl.position.set(slot.position.x, 0.012, slot.position.z);
+        hl.rotation.y = slot.rotationY ?? 0;
+      }
     }
   }
 
@@ -321,7 +325,7 @@ export class SceneManager {
 
   setTheme(themeId: TableThemeId): void {
     this.currentTheme = themeId;
-    const theme = TABLE_THEMES[themeId] ?? TABLE_THEMES.fon_04;
+    const theme = TABLE_THEMES[themeId] ?? TABLE_THEMES.fon_03;
     this.scene.background = new THREE.Color(theme.bgColor);
 
     const maxAniso = this.renderer.capabilities.getMaxAnisotropy();
@@ -331,21 +335,17 @@ export class SceneManager {
     this.feltMat.map = tex;
     this.feltMat.needsUpdate = true;
 
-    this.woodMat.color.setHex(theme.woodColor);
-    this.goldMat.color.setHex(theme.accentColor);
-
     for (const [id, mesh] of this.slotMeshes.entries()) {
-      const anchor = this.layout.zones[id];
+      const anchor = this.slotAnchors.get(id);
+      if (!anchor) continue;
       const mat = mesh.material as THREE.MeshBasicMaterial;
-      const prev = mat.map;
+      mat.map?.dispose();
       mat.map = createSlotMarkerTexture(anchor.label, theme.accentHex);
       mat.needsUpdate = true;
-      prev?.dispose();
 
       const hl = this.highlightMeshes.get(id);
       if (hl) {
-        const hlMat = hl.material as THREE.ShaderMaterial;
-        (hlMat.uniforms.uColor.value as THREE.Color).setHex(theme.accentColor);
+        ((hl.material as THREE.ShaderMaterial).uniforms.uColor.value as THREE.Color).setHex(theme.accentColor);
       }
     }
   }
@@ -359,105 +359,105 @@ export class SceneManager {
   }
 
   /**
-   * Ensures all 52 Card3D meshes exist and syncs them to the current KlondikeState.
+   * Universal 3D board synchronizer — powers ALL 15 games seamlessly!
    */
-  async syncState(state: KlondikeState, options?: { isNewDeal?: boolean; instant?: boolean }): Promise<void> {
+  async syncBoardSpec(
+    spec: UniversalBoardSpec,
+    options?: { isNewDeal?: boolean; instant?: boolean }
+  ): Promise<void> {
     this.clearSparkles();
+    this.isPortrait = spec.isPortrait;
+    this.tableauMaxZ = spec.tableauMaxZ;
+
+    // Apply camera & refit 1920x1080 background plane
+    this.camera.fov = spec.fov;
+    this.camera.position.copy(spec.cameraPosition);
+    this.camera.lookAt(spec.cameraTarget);
+    this.camera.updateProjectionMatrix();
+    this.fitTablePlaneToCamera();
+
+    this.syncSlots(spec.slots);
+
     const backTex = await this.textureStore.getTexture(this.currentCardBack);
+    const activeIds = new Set(spec.cards.map((c) => c.cardId));
 
-    const allCards: Card[] = [
-      ...state.stock,
-      ...state.waste,
-      ...state.foundation.flat(),
-      ...state.tableau.flat(),
-    ];
-
-    // Ensure every card has a 3D mesh
-    for (const c of allCards) {
-      if (!this.cards.has(c.id)) {
-        const frontTex = await this.textureStore.getTexture(getCardTextureKey(c));
-        const card3d = new Card3D(c.id, frontTex, backTex);
-        const stockPos = this.layout.zones.stock.position;
-        card3d.group.position.set(stockPos.x, 0.05, stockPos.z);
-        card3d.setFaceUpImmediate(false);
-        this.scene.add(card3d.group);
-        this.cards.set(c.id, card3d);
+    // Remove cards that no longer belong to the current game/state (e.g. removed Pyramid pairs or switched game)
+    for (const [id, card3d] of this.cards.entries()) {
+      if (!activeIds.has(id)) {
+        gsap.killTweensOf(card3d.group.position);
+        gsap.killTweensOf(card3d.body.rotation);
+        this.scene.remove(card3d.group);
+        card3d.dispose();
+        this.cards.delete(id);
       }
     }
 
-    const transforms = computeKlondikeCardTransforms(state, this.layout);
-    const stockPos = this.layout.zones.stock.position;
+    this.selectedCardIds.clear();
+    const dealOrigin = spec.slots[0]?.position ?? new THREE.Vector3(-3, 0.2, -2);
+
+    // Ensure every card has a 3D mesh
+    for (const item of spec.cards) {
+      if (item.selected) this.selectedCardIds.add(item.cardId);
+      if (!this.cards.has(item.cardId)) {
+        const frontTex = await this.textureStore.getTexture(getCardTextureKey(item.card));
+        const card3d = new Card3D(item.cardId, frontTex, backTex);
+        card3d.group.position.set(dealOrigin.x, 0.15, dealOrigin.z);
+        card3d.setFaceUpImmediate(false);
+        this.scene.add(card3d.group);
+        this.cards.set(item.cardId, card3d);
+      }
+    }
 
     if (options?.isNewDeal) {
-      // 1. Place all 52 cards neatly stacked face-down in Stock first
-      let stockIdx = 0;
-      for (const [cardId, target] of transforms.entries()) {
-        const card3d = this.cards.get(cardId);
+      let dealIdx = 0;
+      for (const item of spec.cards) {
+        const card3d = this.cards.get(item.cardId);
         if (!card3d) continue;
         gsap.killTweensOf(card3d.group.position);
         gsap.killTweensOf(card3d.body.rotation);
-        card3d.zone = target.zone;
+        card3d.zone = item.zone;
+        card3d.setShimmer(0, 0);
 
-        if (target.zone === 'stock') {
-          card3d.group.position.copy(target.position);
-          card3d.setFaceUpImmediate(false);
-          card3d.setElevationShadow(0);
+        if (item.zone === 'stock' || item.zone === 'deck_stack') {
+          card3d.group.position.copy(item.position);
+          card3d.setFaceUpImmediate(item.faceUp);
+          card3d.body.rotation.y = item.rotationY ?? 0;
         } else {
-          card3d.group.position.set(
-            stockPos.x - stockIdx * 0.0015,
-            0.22 + stockIdx * 0.008,
-            stockPos.z - stockIdx * 0.001
-          );
+          card3d.group.position.set(dealOrigin.x, 0.2 + Math.min(0.4, dealIdx * 0.008), dealOrigin.z);
           card3d.setFaceUpImmediate(false);
-          stockIdx++;
+          const delay = 0.06 + Math.min(1.4, dealIdx * 0.032);
+          this.animateDealCard(card3d, item.position, item.faceUp, item.rotationY ?? 0, 0.38, delay, dealIdx % 2 === 0);
+          dealIdx++;
         }
       }
-
-      // 2. Deal tableau cards in authentic casino round-robin order (row by row across columns 0..6)
-      const dealQueue: { card3d: Card3D; target: { position: THREE.Vector3; faceUp: boolean } }[] = [];
-      for (let row = 0; row < 7; row++) {
-        for (let col = row; col < 7; col++) {
-          const card = state.tableau[col][row];
-          if (!card) continue;
-          const card3d = this.cards.get(card.id);
-          const target = transforms.get(card.id);
-          if (card3d && target) {
-            dealQueue.push({ card3d, target });
-          }
-        }
-      }
-
-      dealQueue.forEach(({ card3d, target }, idx) => {
-        const delay = 0.08 + idx * 0.048;
-        this.animateDealCard(card3d, target.position, target.faceUp, 0.42, delay, idx % 2 === 0);
-      });
       return;
     }
 
-    for (const [cardId, target] of transforms.entries()) {
-      const card3d = this.cards.get(cardId);
+    for (const item of spec.cards) {
+      const card3d = this.cards.get(item.cardId);
       if (!card3d) continue;
 
       gsap.killTweensOf(card3d.group.position);
       gsap.killTweensOf(card3d.body.rotation);
+      card3d.zone = item.zone;
 
-      card3d.zone = target.zone;
+      if (!item.selected) card3d.setShimmer(0, 0);
 
+      const targetRotY = item.rotationY ?? 0;
       if (options?.instant) {
-        card3d.group.position.copy(target.position);
-        card3d.body.rotation.set(0, 0, target.faceUp ? 0 : Math.PI);
-        card3d.faceUp = target.faceUp;
-        card3d.setElevationShadow(0);
+        card3d.group.position.copy(item.position);
+        card3d.body.rotation.set(0, targetRotY, item.faceUp ? 0 : Math.PI);
+        card3d.faceUp = item.faceUp;
         continue;
       }
 
-      const moved = card3d.group.position.distanceTo(target.position) > 0.015;
-      const flipped = card3d.faceUp !== target.faceUp;
+      const moved = card3d.group.position.distanceTo(item.position) > 0.015;
+      const flipped = card3d.faceUp !== item.faceUp;
       if (moved || flipped) {
-        this.animateCardFlight(card3d, target.position, target.faceUp, moved ? 0.24 : 0.2, 0);
+        this.animateCardFlight(card3d, item.position, item.faceUp, targetRotY, moved ? 0.24 : 0.2, 0);
       } else {
-        card3d.group.position.copy(target.position);
-        card3d.setElevationShadow(0);
+        card3d.group.position.copy(item.position);
+        card3d.body.rotation.set(0, targetRotY, item.faceUp ? 0 : Math.PI);
       }
     }
   }
@@ -466,13 +466,14 @@ export class SceneManager {
     card3d: Card3D,
     targetPos: THREE.Vector3,
     targetFaceUp: boolean,
+    targetRotY: number,
     duration: number,
     delay: number,
     playSound: boolean
   ): void {
     const startPos = card3d.group.position.clone();
     const dist = startPos.distanceTo(targetPos);
-    const arcHeight = Math.min(1.45, Math.max(0.55, dist * 0.19));
+    const arcHeight = Math.min(1.45, Math.max(0.48, dist * 0.18));
     const startRotZ = Math.PI;
     const targetRotZ = targetFaceUp ? 0 : Math.PI;
     card3d.faceUp = targetFaceUp;
@@ -492,15 +493,14 @@ export class SceneManager {
         card3d.group.position.z = THREE.MathUtils.lerp(startPos.z, targetPos.z, t);
         const lift = Math.sin(t * Math.PI) * arcHeight;
         card3d.group.position.y = THREE.MathUtils.lerp(startPos.y, targetPos.y, t) + lift;
-        // Crisp casino flick spin + flip in the second half of flight
         const flipT = targetFaceUp ? Math.max(0, (t - 0.35) / 0.65) : 0;
         card3d.body.rotation.z = THREE.MathUtils.lerp(startRotZ, targetRotZ, flipT);
-        card3d.body.rotation.y = Math.sin(t * Math.PI) * 0.38;
+        card3d.body.rotation.y = THREE.MathUtils.lerp(0, targetRotY, t) + Math.sin(t * Math.PI) * 0.35;
         card3d.body.rotation.x = Math.sin(t * Math.PI) * -0.14;
       },
       onComplete: () => {
         card3d.group.position.copy(targetPos);
-        card3d.body.rotation.set(0, 0, targetRotZ);
+        card3d.body.rotation.set(0, targetRotY, targetRotZ);
       },
     });
   }
@@ -509,14 +509,15 @@ export class SceneManager {
     card3d: Card3D,
     targetPos: THREE.Vector3,
     targetFaceUp: boolean,
+    targetRotY: number,
     duration: number,
     delay: number
   ): void {
     const startPos = card3d.group.position.clone();
     const dist = startPos.distanceTo(targetPos);
     const arcHeight = Math.min(1.15, Math.max(0.28, dist * 0.16));
-
     const startRotZ = card3d.body.rotation.z;
+    const startRotY = card3d.body.rotation.y;
     const targetRotZ = targetFaceUp ? 0 : Math.PI;
     card3d.faceUp = targetFaceUp;
 
@@ -533,21 +534,17 @@ export class SceneManager {
         const lift = Math.sin(t * Math.PI) * arcHeight;
         card3d.group.position.y = THREE.MathUtils.lerp(startPos.y, targetPos.y, t) + lift;
         card3d.body.rotation.z = THREE.MathUtils.lerp(startRotZ, targetRotZ, t);
+        card3d.body.rotation.y = THREE.MathUtils.lerp(startRotY, targetRotY, t);
         card3d.body.rotation.x = Math.sin(t * Math.PI) * -0.08;
-        card3d.setElevationShadow(lift);
       },
       onComplete: () => {
         card3d.group.position.copy(targetPos);
-        card3d.body.rotation.set(0, 0, targetRotZ);
-        card3d.setElevationShadow(0);
+        card3d.body.rotation.set(0, targetRotY, targetRotZ);
       },
     });
   }
 
-  /**
-   * Pulses a hint glow on a card or destination zone.
-   */
-  showHintPulse(cardId?: string, zoneId?: ZoneId): void {
+  showHintPulse(cardId?: string, zoneId?: string): void {
     if (cardId) {
       const c = this.cards.get(cardId);
       if (c) {
@@ -565,15 +562,10 @@ export class SceneManager {
     }
   }
 
-  /**
-   * Celebratory 3D bouncing card waterfall + colorful confetti + golden sparkles!
-   * Reusable across all 15 games on victory.
-   */
   playWinCelebration(): void {
     this.clearSparkles();
     this.winActive = true;
 
-    // 1. Golden rising/falling sparkle dust
     const count = 220;
     const positions = new Float32Array(count * 3);
     for (let i = 0; i < count; i++) {
@@ -594,7 +586,6 @@ export class SceneManager {
     this.sparklePoints = new THREE.Points(geo, mat);
     this.scene.add(this.sparklePoints);
 
-    // 2. 3D fluttering colorful metallic confetti burst
     const confettiColors = [0xfde047, 0x38bdf8, 0xfb7185, 0x4ade80, 0xc084fc, 0xffffff];
     const confGeo = new THREE.PlaneGeometry(0.16, 0.09);
     for (let i = 0; i < 90; i++) {
@@ -626,7 +617,6 @@ export class SceneManager {
       });
     }
 
-    // 3. Classic 3D Bouncing Card Fountain — cards launch & bounce off the felt!
     const now = this.clock.elapsedTime;
     const allCards = Array.from(this.cards.values());
     allCards.forEach((card, idx) => {
@@ -641,7 +631,7 @@ export class SceneManager {
           (Math.random() - 0.5) * 5.5,
           (Math.random() - 0.5) * 4.8
         ),
-        launchAt: now + idx * 0.055,
+        launchAt: now + idx * 0.045,
         launched: false,
       });
     });
@@ -668,12 +658,11 @@ export class SceneManager {
     }
   }
 
-  // --- Pointer Events (Unified Touch + Mouse) ---
+  // --- Pointer Events ---
 
   private bindPointerEvents(): void {
     const dom = this.renderer.domElement;
     dom.style.touchAction = 'none';
-
     dom.addEventListener('pointerdown', this.onPointerDown);
     window.addEventListener('pointermove', this.onPointerMove);
     window.addEventListener('pointerup', this.onPointerUp);
@@ -683,7 +672,6 @@ export class SceneManager {
   private getNDC(e: PointerEvent): THREE.Vector2 {
     const appEl = document.getElementById('app');
     if (appEl?.classList.contains('auto-landscape')) {
-      // Exact inverse mapping for CSS rotate(90deg) translateY(-100%)
       return new THREE.Vector2(
         (e.clientY / Math.max(1, window.innerHeight)) * 2 - 1,
         (e.clientX / Math.max(1, window.innerWidth)) * 2 - 1
@@ -696,11 +684,10 @@ export class SceneManager {
     );
   }
 
-  private raycastHit(e: PointerEvent): { cardId?: string; zoneId?: ZoneId } {
+  private raycastHit(e: PointerEvent): { cardId?: string; zoneId?: string } {
     const ndc = this.getNDC(e);
     this.raycaster.setFromCamera(ndc, this.camera);
 
-    // Check cards first (highest Y / closest to camera wins)
     const cardMeshes: THREE.Object3D[] = [];
     for (const c of this.cards.values()) {
       cardMeshes.push(c.frontMesh, c.backMesh);
@@ -711,23 +698,22 @@ export class SceneManager {
       if (cardId) return { cardId };
     }
 
-    // Check empty slots (e.g. empty stock to recycle)
     const slotList = Array.from(this.slotMeshes.values());
     const slotHits = this.raycaster.intersectObjects(slotList, false);
     if (slotHits.length > 0) {
-      const zoneId = slotHits[0].object.userData.zoneId as ZoneId | undefined;
+      const zoneId = slotHits[0].object.userData.zoneId as string | undefined;
       if (zoneId) return { zoneId };
     }
-
     return {};
   }
 
   private onPointerDown = (e: PointerEvent): void => {
     if (e.button !== 0 && e.pointerType === 'mouse') return;
+    if (this.winActive) return;
 
     const hit = this.raycastHit(e);
-    if (hit.zoneId === 'stock') {
-      this.callbacks.onTapStock();
+    if (!hit.cardId && hit.zoneId) {
+      this.callbacks.onTapSlot(hit.zoneId);
       return;
     }
     if (!hit.cardId) return;
@@ -735,13 +721,11 @@ export class SceneManager {
     const card3d = this.cards.get(hit.cardId);
     if (!card3d) return;
 
-    if (card3d.zone === 'stock') {
-      this.callbacks.onTapStock();
+    const stack = this.callbacks.onGetDraggableStack(hit.cardId);
+    if (stack.length === 0) {
+      this.callbacks.onTapCard(hit.cardId);
       return;
     }
-
-    const stack = this.callbacks.onGetDraggableStack(hit.cardId);
-    if (stack.length === 0) return;
 
     const ndc = this.getNDC(e);
     this.raycaster.setFromCamera(ndc, this.camera);
@@ -752,9 +736,9 @@ export class SceneManager {
     grabOffset.y = 0;
 
     const validZones = this.callbacks.onGetValidDropZones(hit.cardId);
-    const targetCards = new Map<ZoneId, string>();
+    const targetCards = new Map<string, string>();
     const targetCardBaseY = new Map<string, number>();
-    const emptyValidZones: ZoneId[] = [];
+    const emptyValidZones: string[] = [];
     for (const z of validZones) {
       const topId = this.callbacks.onGetDropTargetCard(z);
       if (topId) {
@@ -766,12 +750,7 @@ export class SceneManager {
       }
     }
 
-    const startWorld = new THREE.Vector3(
-      worldPt.x + grabOffset.x,
-      0.85,
-      worldPt.z + grabOffset.z
-    );
-
+    const startWorld = new THREE.Vector3(worldPt.x + grabOffset.x, 0.85, worldPt.z + grabOffset.z);
     this.activeDrag = {
       cardIds: stack,
       startPointer: { x: e.clientX, y: e.clientY },
@@ -791,22 +770,16 @@ export class SceneManager {
 
   private onPointerMove = (e: PointerEvent): void => {
     if (!this.activeDrag) return;
-
     const dx = e.clientX - this.activeDrag.startPointer.x;
     const dy = e.clientY - this.activeDrag.startPointer.y;
-    const movedDist = Math.hypot(dx, dy);
-
-    if (!this.activeDrag.isDragging && movedDist > 8) {
+    if (!this.activeDrag.isDragging && Math.hypot(dx, dy) > 8) {
       this.activeDrag.isDragging = true;
-      // Only glow empty slot rectangles; non-empty piles pulse their top card directly!
       this.setDropZoneHighlights(this.activeDrag.emptyValidZones);
-      // Kill any running flight tweens on dragged cards
       for (const id of this.activeDrag.cardIds) {
         const c = this.cards.get(id);
         if (c) gsap.killTweensOf(c.group.position);
       }
     }
-
     if (!this.activeDrag.isDragging) return;
 
     const ndc = this.getNDC(e);
@@ -817,10 +790,7 @@ export class SceneManager {
     const baseX = worldPt.x + this.activeDrag.grabOffset.x;
     const baseZ = worldPt.z + this.activeDrag.grabOffset.z;
     this.activeDrag.targetWorldPos.set(baseX, 0.85, baseZ);
-
-    // Find nearest valid drop zone to the dragged lead card
     this.hoveredZone = this.findNearestValidZone(baseX, baseZ, this.activeDrag.validZones);
-    this.updateHoverHighlight();
   };
 
   private onPointerUp = (e: PointerEvent): void => {
@@ -844,23 +814,19 @@ export class SceneManager {
     if (targetZone) {
       this.callbacks.onDropStack(drag.cardIds, targetZone);
     } else {
-      // Snap back smoothly via invalid callback
-      this.callbacks.onDropStack(drag.cardIds, 'stock');
+      this.callbacks.onDropStack(drag.cardIds, '__cancel__');
     }
   };
 
-  private findNearestValidZone(x: number, z: number, validZones: ZoneId[]): ZoneId | null {
-    let best: ZoneId | null = null;
-    let bestDist = 1.35; // generous magnetic snap radius for touch screens
-
+  private findNearestValidZone(x: number, z: number, validZones: string[]): string | null {
+    let best: string | null = null;
+    let bestDist = 1.45;
     for (const zoneId of validZones) {
-      const anchor = this.layout.zones[zoneId];
+      const anchor = this.slotAnchors.get(zoneId);
       if (!anchor) continue;
-
-      // For tableau columns, measure distance to the column X strip (since stacks extend down in Z)
       if (zoneId.startsWith('tableau_')) {
         const dx = Math.abs(x - anchor.position.x);
-        const withinZ = z >= anchor.position.z - 0.9 && z <= this.layout.tableauMaxZ + 1.2;
+        const withinZ = z >= anchor.position.z - 0.9 && z <= this.tableauMaxZ + 1.2;
         if (withinZ && dx < 0.72 && dx < bestDist) {
           bestDist = dx;
           best = zoneId;
@@ -876,49 +842,26 @@ export class SceneManager {
     return best;
   }
 
-  private setDropZoneHighlights(zones: ZoneId[]): void {
+  private setDropZoneHighlights(zones: string[]): void {
     const activeSet = new Set(zones);
     for (const [id, mesh] of this.highlightMeshes.entries()) {
       const mat = mesh.material as THREE.ShaderMaterial;
       const on = activeSet.has(id);
       mesh.visible = on;
-      if (!on) {
-        mat.uniforms.uStrength.value = 0;
-      }
+      if (!on) mat.uniforms.uStrength.value = 0;
     }
-  }
-
-  private updateHoverHighlight(): void {
-    // Handled smoothly per-frame inside startLoop via metallic shader uniforms
   }
 
   private clearTargetCardEffects(baseYMap?: Map<string, number>): void {
     for (const c of this.cards.values()) {
-      c.setShimmer(0, 0);
+      if (!this.selectedCardIds.has(c.cardId)) c.setShimmer(0, 0);
       if (baseYMap && baseYMap.has(c.cardId)) {
         const restY = baseYMap.get(c.cardId)!;
         gsap.to(c.group.position, { y: restY, duration: 0.16, ease: 'power2.out' });
-        gsap.to(c.body.rotation, {
-          x: 0,
-          y: 0,
-          z: c.faceUp ? 0 : Math.PI,
-          duration: 0.16,
-          ease: 'power2.out',
-        });
+        gsap.to(c.body.rotation, { x: 0, y: 0, z: c.faceUp ? 0 : Math.PI, duration: 0.16, ease: 'power2.out' });
       }
     }
   }
-
-  // --- Responsive Resize & Loop ---
-
-  private applyCameraImmediate(): void {
-    this.camera.fov = this.layout.fov;
-    this.camera.position.copy(this.layout.cameraPosition);
-    this.camera.lookAt(this.layout.cameraTarget);
-    this.camera.updateProjectionMatrix();
-  }
-
-  private onResizeCallback: (() => void) | null = null;
 
   setOnLayoutChanged(cb: () => void): void {
     this.onResizeCallback = cb;
@@ -934,16 +877,12 @@ export class SceneManager {
       const shouldAutoLandscape = window.innerWidth < window.innerHeight && window.innerWidth <= 820;
       appEl.classList.toggle('auto-landscape', shouldAutoLandscape);
     }
-
     const w = this.container.offsetWidth || window.innerWidth;
     const h = this.container.offsetHeight || window.innerHeight;
     this.renderer.setSize(w, h);
     this.camera.aspect = w / Math.max(1, h);
-
-    this.layout = computeKlondikeLayout(w, h);
-    this.applyCameraImmediate();
+    this.camera.updateProjectionMatrix();
     this.fitTablePlaneToCamera();
-    this.updateSlotPositions();
     this.onResizeCallback?.();
   }
 
@@ -953,28 +892,29 @@ export class SceneManager {
       const dt = Math.min(0.05, this.clock.getDelta());
       const elapsed = this.clock.elapsedTime;
 
-      // 1. Physics sway & trailing stack inertia while dragging + pulsing target card glow!
+      // Selected cards metallic shimmer (e.g. Pyramid pair selection)
+      for (const id of this.selectedCardIds) {
+        const c = this.cards.get(id);
+        if (c) c.setShimmer(0.88, elapsed, true);
+      }
+
       if (this.activeDrag && this.activeDrag.isDragging) {
         const drag = this.activeDrag;
         const prevX = drag.smoothWorldPos.x;
         const prevZ = drag.smoothWorldPos.z;
-
         const follow = 1 - Math.exp(-26 * dt);
         drag.smoothWorldPos.lerp(drag.targetWorldPos, follow);
 
         const vx = (drag.smoothWorldPos.x - prevX) / Math.max(0.001, dt);
         const vz = (drag.smoothWorldPos.z - prevZ) / Math.max(0.001, dt);
-
-        // Gentle spring-damped sway + subtle natural hand-hold oscillation
         const idleWave = Math.sin(elapsed * 5.2) * 0.032;
         const targetSwayZ = THREE.MathUtils.clamp(-vx * 0.032, -0.34, 0.34) + idleWave;
         const targetSwayX = THREE.MathUtils.clamp(vz * 0.022 - 0.07, -0.28, 0.16);
-
         const swayLerp = 1 - Math.exp(-14 * dt);
         drag.swayZ = THREE.MathUtils.lerp(drag.swayZ, targetSwayZ, swayLerp);
         drag.swayX = THREE.MathUtils.lerp(drag.swayX, targetSwayX, swayLerp);
 
-        const stepZ = this.layout.isPortrait ? 0.34 : 0.32;
+        const stepZ = this.isPortrait ? 0.34 : 0.32;
         drag.cardIds.forEach((id, idx) => {
           const c = this.cards.get(id);
           if (!c) return;
@@ -982,7 +922,6 @@ export class SceneManager {
           const trailLerp = idx === 0 ? 1 : 1 - Math.exp(-(20 - Math.min(8, idx * 2)) * dt);
           const targetX = drag.smoothWorldPos.x;
           const targetZ = drag.smoothWorldPos.z + idx * stepZ;
-
           if (idx === 0) {
             c.group.position.set(targetX, liftY, targetZ);
           } else {
@@ -990,42 +929,27 @@ export class SceneManager {
             c.group.position.y = liftY;
             c.group.position.z = THREE.MathUtils.lerp(c.group.position.z, targetZ, trailLerp);
           }
-          // Subtle bank, pitch, and yaw wobble
-          c.body.rotation.set(
-            drag.swayX,
-            drag.swayZ * 0.35 * (1 + idx * 0.08),
-            drag.swayZ * (1 + idx * 0.06)
-          );
-          c.setElevationShadow(liftY);
+          c.body.rotation.set(drag.swayX, drag.swayZ * 0.35 * (1 + idx * 0.08), drag.swayZ * (1 + idx * 0.06));
         });
 
-        // Metallic sheen sweep + gentle magnetic lift & subtle tremor on valid target cards!
         const liftLerp = 1 - Math.exp(-16 * dt);
         for (const [zoneId, cardId] of drag.targetCards.entries()) {
           const targetCard = this.cards.get(cardId);
           if (!targetCard) continue;
           const isHovered = this.hoveredZone === zoneId;
           const baseY = drag.targetCardBaseY.get(cardId) ?? targetCard.group.position.y;
-
-          // Subtle lift off the stack
-          const desiredY = baseY + (isHovered ? 0.14 : 0.085);
           targetCard.group.position.y = THREE.MathUtils.lerp(
             targetCard.group.position.y,
-            desiredY,
+            baseY + (isHovered ? 0.14 : 0.085),
             liftLerp
           );
-
-          // Delicate tactile micro-tremor
           const amp = isHovered ? 0.028 : 0.016;
           targetCard.body.rotation.x = Math.cos(elapsed * 24) * amp * 0.7;
           targetCard.body.rotation.y = Math.sin(elapsed * 19) * amp * 0.5;
           targetCard.body.rotation.z = Math.sin(elapsed * 31) * amp;
-
-          // Diagonal metallic gold sheen sweep
           targetCard.setShimmer(isHovered ? 1.0 : 0.68, elapsed, isHovered);
         }
 
-        // Metallic sheen sweep on empty valid destination slots (top foundations & empty columns)
         for (const zoneId of drag.emptyValidZones) {
           const mesh = this.highlightMeshes.get(zoneId);
           if (!mesh) continue;
@@ -1053,7 +977,6 @@ export class SceneManager {
       }
 
       if (this.winActive) {
-        // 3D gravity fountain & table bounce for victory cards
         const gravity = -13.5;
         for (const item of this.winPhysics) {
           if (elapsed < item.launchAt) continue;
@@ -1066,8 +989,6 @@ export class SceneManager {
           item.card.body.rotation.x += item.rotVel.x * dt;
           item.card.body.rotation.y += item.rotVel.y * dt;
           item.card.body.rotation.z += item.rotVel.z * dt;
-
-          // Bounce off the felt table!
           if (item.card.group.position.y <= 0.06 && item.vel.y < 0) {
             item.card.group.position.y = 0.06;
             item.vel.y = -item.vel.y * 0.72;
@@ -1076,8 +997,6 @@ export class SceneManager {
             item.rotVel.multiplyScalar(0.84);
           }
         }
-
-        // Fluttering 3D confetti
         for (const piece of this.confettiPieces) {
           piece.vel.y -= 5.2 * dt;
           piece.vel.x *= 0.992;
@@ -1107,9 +1026,9 @@ export class SceneManager {
         }
         pos.needsUpdate = true;
       }
+
       this.renderer.render(this.scene, this.camera);
 
-      // Live FPS reporting every 500ms
       this.fpsFrames++;
       const now = performance.now();
       if (now - this.fpsLastTime >= 500) {
