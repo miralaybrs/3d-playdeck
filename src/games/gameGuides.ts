@@ -1,3 +1,6 @@
+import { LOCALIZED_GUIDES } from '../i18n/guidesLocalized';
+import type { LanguageCode } from '../platform/platform';
+
 export interface GameGuide {
   id: string;
   goal: string;
@@ -5,6 +8,14 @@ export interface GameGuide {
   rules: string[];
   scoring: string;
   tip: string;
+}
+
+export function getGameGuide(gameId: string, lang: LanguageCode): GameGuide {
+  if (lang !== 'tr') {
+    const loc = LOCALIZED_GUIDES[lang]?.[gameId];
+    if (loc) return loc;
+  }
+  return GAME_GUIDES[gameId] ?? GAME_GUIDES.klondike;
 }
 
 export const GAME_GUIDES: Record<string, GameGuide> = {

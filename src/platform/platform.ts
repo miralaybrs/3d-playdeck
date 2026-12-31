@@ -6,8 +6,10 @@ import { StatusBar, Style } from '@capacitor/status-bar';
 
 export type TableThemeId = 'fon_01' | 'fon_02' | 'fon_03' | 'fon_04' | 'fon_05';
 export type CardBackId = 'back_red' | 'back_blue';
+export type LanguageCode = 'tr' | 'en' | 'de' | 'es' | 'fr' | 'ru';
 
 export interface UserSettings {
+  language: LanguageCode;
   theme: TableThemeId;
   cardBack: CardBackId;
   drawCount: 1 | 3;
@@ -15,7 +17,18 @@ export interface UserSettings {
   hapticsEnabled: boolean;
 }
 
+function detectDefaultLanguage(): LanguageCode {
+  const nav = (typeof navigator !== 'undefined' ? navigator.language : 'tr').toLowerCase();
+  if (nav.startsWith('en')) return 'en';
+  if (nav.startsWith('de')) return 'de';
+  if (nav.startsWith('es')) return 'es';
+  if (nav.startsWith('fr')) return 'fr';
+  if (nav.startsWith('ru')) return 'ru';
+  return 'tr';
+}
+
 export const DEFAULT_SETTINGS: UserSettings = {
+  language: detectDefaultLanguage(),
   theme: 'fon_03',
   cardBack: 'back_red',
   drawCount: 1,
@@ -54,10 +67,14 @@ export class PlatformService {
 
   async loadSettings(): Promise<UserSettings> {
     const validThemes: TableThemeId[] = ['fon_01', 'fon_02', 'fon_03', 'fon_04', 'fon_05'];
+    const validLangs: LanguageCode[] = ['tr', 'en', 'de', 'es', 'fr', 'ru'];
     const sanitize = (rawObj: Partial<UserSettings>): UserSettings => {
       const merged = { ...DEFAULT_SETTINGS, ...rawObj };
       if (!validThemes.includes(merged.theme)) {
         merged.theme = DEFAULT_SETTINGS.theme;
+      }
+      if (!validLangs.includes(merged.language)) {
+        merged.language = DEFAULT_SETTINGS.language;
       }
       return merged;
     };

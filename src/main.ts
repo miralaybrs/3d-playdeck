@@ -2,6 +2,7 @@ import './ui/styles.css';
 import { randomSeed } from './engine/rng';
 import { ActionFeedback, PlayableGameAdapter } from './engine/sceneSpec';
 import { createGameAdapter } from './games/registry';
+import { getDict } from './i18n/i18n';
 import { PlatformService, SoundEngine, UserSettings } from './platform/platform';
 import { SceneManager } from './render3d/SceneManager';
 import { UIManager } from './ui/UIManager';
@@ -172,7 +173,7 @@ class PlayDeck3DApp {
     if (this.autoCompleting) return;
     const hint = this.adapter.onHint();
     if (!hint) {
-      this.ui.showToast('Uygun hamle bulunamadı — Yeni el dağıtabilirsin.');
+      this.ui.showToast(getDict(this.settings.language).noHintToast);
       this.sound.playInvalid();
       return;
     }
@@ -234,7 +235,7 @@ class PlayDeck3DApp {
     if (patch.theme) this.scene.setTheme(patch.theme);
     if (patch.cardBack) await this.scene.setCardBack(patch.cardBack);
     if (patch.drawCount) {
-      this.ui.showToast(`${patch.drawCount} Kart modu yeni elde aktif olacak.`);
+      this.ui.showToast(getDict(this.settings.language).drawModeToast);
     }
   }
 }

@@ -1,8 +1,9 @@
 import { createIcons, LayoutGrid, Settings, Undo2, Lightbulb, RotateCw, Sparkles, X, Play, ExternalLink, Maximize2, HelpCircle } from 'lucide';
 import { AdapterHUDInfo } from '../engine/sceneSpec';
 import { GAME_CATALOG } from '../engine/types';
-import { GAME_GUIDES } from '../games/gameGuides';
-import { CardBackId, TableThemeId, UserSettings } from '../platform/platform';
+import { getGameGuide } from '../games/gameGuides';
+import { getDict, LANGUAGES, setLanguage } from '../i18n/i18n';
+import { CardBackId, LanguageCode, TableThemeId, UserSettings } from '../platform/platform';
 import { TABLE_THEMES } from '../render3d/TableThemes';
 
 export interface UICallbacks {
@@ -40,6 +41,7 @@ export class UIManager {
   constructor(root: HTMLElement, initialSettings: UserSettings, callbacks: UICallbacks) {
     this.root = root;
     this.settings = { ...initialSettings };
+    setLanguage(this.settings.language);
     this.callbacks = callbacks;
     this.renderBase();
   }
@@ -68,6 +70,12 @@ export class UIManager {
   }
 
   private renderBase(): void {
+    const d = getDict(this.settings.language);
+    const splashLangPills = LANGUAGES.map(
+      (l) =>
+        `<button class="splash-lang-btn ${this.settings.language === l.code ? 'active' : ''}" data-splash-lang="${l.code}">${l.short}</button>`
+    ).join('');
+
     this.root.innerHTML = `
       <div class="splash-screen" id="splash-screen">
         <div class="splash-cards-stage" aria-hidden="true">
@@ -81,15 +89,16 @@ export class UIManager {
           </div>
           <button class="splash-start-btn liquid-glass" id="btn-splash-start" disabled>
             <i data-lucide="play"></i>
-            <span id="splash-btn-label">YÜKLENİYOR…</span>
+            <span id="splash-btn-label">${d.loading}</span>
           </button>
+          <div class="splash-lang-row liquid-glass" id="splash-lang-row">${splashLangPills}</div>
           <div class="splash-credit">HAKAN GERMAN · www.markadestek.com</div>
         </div>
       </div>
 
       <header class="hud-top">
         <div class="hud-brand">
-          <button class="icon-btn liquid-glass" id="btn-menu" title="Oyunlar" aria-label="Oyun Menüsü">
+          <button class="icon-btn liquid-glass" id="btn-menu" title="${d.gamesTitle}" aria-label="${d.gamesTitle}">
             <i data-lucide="layout-grid"></i>
           </button>
           <div class="brand-pill liquid-glass">
@@ -101,29 +110,29 @@ export class UIManager {
           </div>
         </div>
 
-        <div class="hud-stats liquid-glass" aria-label="Oyun İstatistikleri">
+        <div class="hud-stats liquid-glass" aria-label="Stats">
           <div class="stat-item">
-            <span class="stat-label">Puan</span>
+            <span class="stat-label" id="lbl-score">${d.score}</span>
             <span class="stat-value accent" id="stat-score">0</span>
           </div>
           <div class="stat-item">
-            <span class="stat-label">Hamle</span>
+            <span class="stat-label" id="lbl-moves">${d.moves}</span>
             <span class="stat-value" id="stat-moves">0</span>
           </div>
           <div class="stat-item">
-            <span class="stat-label">Süre</span>
+            <span class="stat-label" id="lbl-time">${d.time}</span>
             <span class="stat-value" id="stat-timer">00:00</span>
           </div>
         </div>
 
         <div class="hud-right">
-          <button class="icon-btn liquid-glass" id="btn-help" title="Nasıl Oynanır?" aria-label="Nasıl Oynanır">
+          <button class="icon-btn liquid-glass" id="btn-help" title="${d.howToPlay}" aria-label="${d.howToPlay}">
             <i data-lucide="help-circle"></i>
           </button>
-          <button class="icon-btn liquid-glass" id="btn-fullscreen" title="Tam Ekran" aria-label="Tam Ekran">
+          <button class="icon-btn liquid-glass" id="btn-fullscreen" title="Fullscreen" aria-label="Fullscreen">
             <i data-lucide="maximize-2"></i>
           </button>
-          <button class="icon-btn liquid-glass" id="btn-settings" title="Ayarlar" aria-label="Ayarlar">
+          <button class="icon-btn liquid-glass" id="btn-settings" title="${d.settingsTitle}" aria-label="${d.settingsTitle}">
             <i data-lucide="settings"></i>
           </button>
         </div>
@@ -139,19 +148,19 @@ export class UIManager {
         <div class="dock-capsule liquid-glass">
           <button class="action-btn" id="btn-undo" disabled>
             <i data-lucide="undo-2"></i>
-            <span>Geri Al</span>
+            <span id="lbl-undo">${d.undo}</span>
           </button>
           <button class="action-btn" id="btn-hint">
             <i data-lucide="lightbulb"></i>
-            <span>İpucu</span>
+            <span id="lbl-hint">${d.hint}</span>
           </button>
           <button class="action-btn primary hidden" id="btn-auto">
             <i data-lucide="sparkles"></i>
-            <span>Tamamla</span>
+            <span id="lbl-finish">${d.finish}</span>
           </button>
           <button class="action-btn" id="btn-new">
             <i data-lucide="rotate-cw"></i>
-            <span>Yeni El</span>
+            <span id="lbl-new">${d.newDeal}</span>
           </button>
         </div>
       </footer>
@@ -191,6 +200,19 @@ export class UIManager {
     this.root.querySelector('#btn-help')!.addEventListener('click', () => this.openHowToPlayModal());
     this.root.querySelector('#btn-fullscreen')!.addEventListener('click', () => this.toggleFullscreen());
 
+    this.root.querySelectorAll<HTMLButtonElement>('[data-splash-lang]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const language = btn.dataset.splashLang as LanguageCode;
+        this.settings.language = language;
+        setLanguage(language);
+        this.applyLanguageToHUD();
+        this.callbacks.onUpdateSettings({ language });
+        this.root.querySelectorAll<HTMLButtonElement>('[data-splash-lang]').forEach((b) => {
+          b.classList.toggle('active', b.dataset.splashLang === language);
+        });
+      });
+    });
+
     this.root.querySelector('#btn-menu')!.addEventListener('click', () => this.openGamesModal());
     this.root.querySelector('#btn-settings')!.addEventListener('click', () => this.openSettingsModal());
     this.undoBtn.addEventListener('click', () => this.callbacks.onUndo());
@@ -202,7 +224,25 @@ export class UIManager {
   setSplashReady(): void {
     this.splashStartBtn.disabled = false;
     const lbl = this.root.querySelector('#splash-btn-label');
-    if (lbl) lbl.textContent = 'BAŞLA';
+    if (lbl) lbl.textContent = getDict(this.settings.language).start;
+  }
+
+  applyLanguageToHUD(): void {
+    const d = getDict(this.settings.language);
+    const setText = (sel: string, val: string) => {
+      const el = this.root.querySelector(sel);
+      if (el) el.textContent = val;
+    };
+    setText('#lbl-score', d.score);
+    setText('#lbl-moves', d.moves);
+    setText('#lbl-time', d.time);
+    setText('#lbl-undo', d.undo);
+    setText('#lbl-hint', d.hint);
+    setText('#lbl-finish', d.finish);
+    setText('#lbl-new', d.newDeal);
+    if (this.splashStartBtn && !this.splashStartBtn.disabled) {
+      setText('#splash-btn-label', d.start);
+    }
   }
 
   updateHUD(info: AdapterHUDInfo): void {
@@ -248,6 +288,8 @@ export class UIManager {
 
   syncSettings(settings: UserSettings): void {
     this.settings = { ...settings };
+    setLanguage(this.settings.language);
+    this.applyLanguageToHUD();
   }
 
   showToast(message: string): void {
@@ -270,18 +312,19 @@ export class UIManager {
     const docEl = document.documentElement as HTMLElement & {
       webkitRequestFullscreen?: () => Promise<void>;
     };
+    const d = getDict(this.settings.language);
     if (document.fullscreenElement) {
       document.exitFullscreen().catch(() => {});
     } else if (docEl.requestFullscreen) {
       docEl.requestFullscreen().catch(() => {
-        this.showToast('iPhone tam ekran: Paylaş → Ana Ekrana Ekle');
+        this.showToast(d.iosFullscreenToast);
       });
     } else if (docEl.webkitRequestFullscreen) {
       docEl.webkitRequestFullscreen().catch(() => {
-        this.showToast('iPhone tam ekran: Paylaş → Ana Ekrana Ekle');
+        this.showToast(d.iosFullscreenToast);
       });
     } else {
-      this.showToast('Tam ekran app için: Paylaş → Ana Ekrana Ekle');
+      this.showToast(d.iosFullscreenToast);
     }
   }
 
@@ -305,8 +348,10 @@ export class UIManager {
   }
 
   openHowToPlayModal(gameId = this.currentGameId): void {
+    const d = getDict(this.settings.language);
     const meta = GAME_CATALOG.find((g) => g.id === gameId) ?? GAME_CATALOG[0];
-    const guide = GAME_GUIDES[meta.id] ?? GAME_GUIDES.klondike;
+    const guide = getGameGuide(meta.id, this.settings.language);
+    const localizedTitle = d.gameTitles[meta.id] ?? meta.title;
     const rulesHtml = guide.rules.map((r) => `<li>${r}</li>`).join('');
 
     this.modalHost.innerHTML = `
@@ -315,44 +360,44 @@ export class UIManager {
           <div class="modal-header">
             <div class="guide-header-left">
               <div class="guide-icon-wrap">
-                <img src="${meta.iconUrl}" alt="${meta.title}" />
+                <img src="${meta.iconUrl}" alt="${localizedTitle}" />
               </div>
               <div>
-                <div class="guide-kicker">NASIL OYNANIR?</div>
-                <h2 class="modal-title" style="color: ${meta.color};">${meta.title}</h2>
+                <div class="guide-kicker">${d.howToPlay}</div>
+                <h2 class="modal-title" style="color: ${meta.color};">${localizedTitle}</h2>
               </div>
             </div>
-            <button class="icon-btn liquid-glass" id="modal-close" aria-label="Kapat">
+            <button class="icon-btn liquid-glass" id="modal-close" aria-label="Close">
               <i data-lucide="x"></i>
             </button>
           </div>
 
           <div class="guide-section">
-            <div class="guide-section-title">Amaç</div>
+            <div class="guide-section-title">${d.guideGoal}</div>
             <p class="guide-text">${guide.goal}</p>
           </div>
 
           <div class="guide-section">
-            <div class="guide-section-title">Dağıtım</div>
+            <div class="guide-section-title">${d.guideSetup}</div>
             <p class="guide-text">${guide.setup}</p>
           </div>
 
           <div class="guide-section">
-            <div class="guide-section-title">Kurallar & Hamleler</div>
+            <div class="guide-section-title">${d.guideRules}</div>
             <ul class="guide-list">${rulesHtml}</ul>
           </div>
 
           <div class="guide-section">
-            <div class="guide-section-title">Puanlama & Bitiş</div>
+            <div class="guide-section-title">${d.guideScoring}</div>
             <p class="guide-text">${guide.scoring}</p>
           </div>
 
           <div class="guide-tip">
-            <span class="guide-tip-label">İpucu:</span> ${guide.tip}
+            <span class="guide-tip-label">${d.guideTip}</span> ${guide.tip}
           </div>
 
           <div style="display:flex; justify-content:flex-end; margin-top:16px;">
-            <button class="action-btn primary" id="guide-ok">Anladım, Oyna!</button>
+            <button class="action-btn primary" id="guide-ok">${d.guideOk}</button>
           </div>
         </div>
       </div>
@@ -367,10 +412,11 @@ export class UIManager {
   }
 
   openGamesModal(): void {
+    const d = getDict(this.settings.language);
     const groups: { title: string; category: 'solitaire' | 'table' | 'fortune' }[] = [
-      { title: 'Solitaire Koleksiyonu (1 – 10)', category: 'solitaire' },
-      { title: 'Türk Masa Oyunları (11 – 13)', category: 'table' },
-      { title: 'Fal & Ritüel (14 – 15)', category: 'fortune' },
+      { title: d.catSolitaire, category: 'solitaire' },
+      { title: d.catTable, category: 'table' },
+      { title: d.catFortune, category: 'fortune' },
     ];
 
     const sectionsHtml = groups
@@ -383,14 +429,14 @@ export class UIManager {
               item.ready ? '' : 'disabled'
             }>
               <div class="game-tile-icon-wrap">
-                <img class="game-tile-icon" src="${item.iconUrl}" alt="${item.title}" loading="lazy" />
+                <img class="game-tile-icon" src="${item.iconUrl}" alt="${d.gameTitles[item.id] ?? item.title}" loading="lazy" />
               </div>
               <div class="game-tile-body">
                 <div class="game-tile-top">
-                  <span class="game-tile-name">${item.title}</span>
-                  <span class="badge ${item.ready ? 'play' : 'soon'}">${item.ready ? 'Oyna' : 'Yakında'}</span>
+                  <span class="game-tile-name">${d.gameTitles[item.id] ?? item.title}</span>
+                  <span class="badge ${item.ready ? 'play' : 'soon'}">${item.ready ? d.playBadge : d.soonBadge}</span>
                 </div>
-                <span class="game-tile-sub">${item.subtitle}</span>
+                <span class="game-tile-sub">${d.gameSubtitles[item.id] ?? item.subtitle}</span>
               </div>
             </button>`
           )
@@ -403,8 +449,8 @@ export class UIManager {
       <div class="modal-backdrop" id="modal-backdrop">
         <div class="modal-card games-modal-card">
           <div class="modal-header">
-            <h2 class="modal-title">OYUN SEÇİMİ</h2>
-            <button class="icon-btn liquid-glass" id="modal-close" aria-label="Kapat">
+            <h2 class="modal-title">${d.gamesTitle}</h2>
+            <button class="icon-btn liquid-glass" id="modal-close" aria-label="Close">
               <i data-lucide="x"></i>
             </button>
           </div>
@@ -428,64 +474,77 @@ export class UIManager {
   }
 
   openSettingsModal(): void {
+    const d = getDict(this.settings.language);
     const themeEntries = Object.values(TABLE_THEMES);
     const swatches = themeEntries
       .map(
         (t) => `
         <button class="swatch-btn ${this.settings.theme === t.id ? 'active' : ''}" data-theme="${t.id}">
           <span class="swatch-thumb" style="background-image: url('${t.imageUrl}');"></span>
-          <span>${t.label}</span>
+          <span>${d.themes[t.id] ?? t.label}</span>
         </button>`
       )
       .join('');
 
+    const langButtons = LANGUAGES.map(
+      (l) => `
+      <button class="seg-btn ${this.settings.language === l.code ? 'active' : ''}" data-lang="${l.code}">
+        ${l.name}
+      </button>`
+    ).join('');
+
     this.modalHost.innerHTML = `
       <div class="modal-backdrop" id="modal-backdrop">
-        <div class="modal-card" style="max-width: 540px;">
+        <div class="modal-card" style="max-width: 560px;">
           <div class="modal-header">
-            <h2 class="modal-title">MASA & AYARLAR</h2>
-            <button class="icon-btn liquid-glass" id="modal-close" aria-label="Kapat">
+            <h2 class="modal-title">${d.settingsTitle}</h2>
+            <button class="icon-btn liquid-glass" id="modal-close" aria-label="Close">
               <i data-lucide="x"></i>
             </button>
           </div>
 
           <div class="settings-group">
-            <span class="settings-label">Masa Arka Fonu</span>
+            <span class="settings-label">${d.languageLabel}</span>
+            <div class="lang-grid">${langButtons}</div>
+          </div>
+
+          <div class="settings-group">
+            <span class="settings-label">${d.tableBgLabel}</span>
             <div class="swatch-row">${swatches}</div>
           </div>
 
           <div class="settings-group">
-            <span class="settings-label">Kart Arkası</span>
+            <span class="settings-label">${d.cardBackLabel}</span>
             <div class="segmented">
               <button class="seg-btn ${this.settings.cardBack === 'back_red' ? 'active' : ''}" data-back="back_red">
-                Kırmızı Desen
+                ${d.backRed}
               </button>
               <button class="seg-btn ${this.settings.cardBack === 'back_blue' ? 'active' : ''}" data-back="back_blue">
-                Mavi Desen
+                ${d.backBlue}
               </button>
             </div>
           </div>
 
           <div class="settings-group">
-            <span class="settings-label">Klondike Çekme Modu (Yeni Elde Geçerli)</span>
+            <span class="settings-label">${d.drawModeLabel}</span>
             <div class="segmented">
               <button class="seg-btn ${this.settings.drawCount === 1 ? 'active' : ''}" data-draw="1">
-                1 Kart Çek
+                ${d.draw1}
               </button>
               <button class="seg-btn ${this.settings.drawCount === 3 ? 'active' : ''}" data-draw="3">
-                3 Kart Çek
+                ${d.draw3}
               </button>
             </div>
           </div>
 
           <div class="settings-group">
             <div class="toggle-row">
-              <span>Kart Ses Efektleri</span>
-              <button class="toggle-switch ${this.settings.soundEnabled ? 'on' : ''}" id="toggle-sound" aria-label="Ses"></button>
+              <span>${d.soundToggle}</span>
+              <button class="toggle-switch ${this.settings.soundEnabled ? 'on' : ''}" id="toggle-sound" aria-label="Sound"></button>
             </div>
             <div class="toggle-row">
-              <span>Dokunsal Titreşim (Haptik)</span>
-              <button class="toggle-switch ${this.settings.hapticsEnabled ? 'on' : ''}" id="toggle-haptics" aria-label="Titreşim"></button>
+              <span>${d.hapticsToggle}</span>
+              <button class="toggle-switch ${this.settings.hapticsEnabled ? 'on' : ''}" id="toggle-haptics" aria-label="Haptics"></button>
             </div>
           </div>
 
@@ -505,6 +564,17 @@ export class UIManager {
     this.modalHost.querySelector('#modal-close')!.addEventListener('click', () => this.closeModal());
     this.modalHost.querySelector('#modal-backdrop')!.addEventListener('click', (e) => {
       if (e.target === e.currentTarget) this.closeModal();
+    });
+
+    this.modalHost.querySelectorAll<HTMLButtonElement>('[data-lang]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const language = btn.dataset.lang as LanguageCode;
+        this.settings.language = language;
+        setLanguage(language);
+        this.applyLanguageToHUD();
+        this.callbacks.onUpdateSettings({ language });
+        this.openSettingsModal();
+      });
     });
 
     this.modalHost.querySelectorAll<HTMLButtonElement>('[data-theme]').forEach((btn) => {
@@ -557,8 +627,9 @@ export class UIManager {
     subtitle?: string;
     won?: boolean;
   }): void {
-    const title = stats.title ?? (stats.won === false ? 'OYUN BİTTİ' : 'TEBRİKLER!');
-    const subtitle = (stats.subtitle ?? 'Oyun başarıyla tamamlandı!').replace(/\n/g, '<br/>');
+    const d = getDict(this.settings.language);
+    const title = stats.title ?? (stats.won === false ? d.gameOverTitle : d.winTitle);
+    const subtitle = (stats.subtitle ?? d.winSubtitleDefault).replace(/\n/g, '<br/>');
     this.modalHost.innerHTML = `
       <div class="modal-backdrop">
         <div class="modal-card win-card">
@@ -569,21 +640,21 @@ export class UIManager {
           </p>
           <div class="win-stats">
             <div class="win-stat-box">
-              <div class="stat-label">Puan</div>
+              <div class="stat-label">${d.score}</div>
               <div class="stat-value accent">${stats.score}</div>
             </div>
             <div class="win-stat-box">
-              <div class="stat-label">Hamle</div>
+              <div class="stat-label">${d.moves}</div>
               <div class="stat-value">${stats.moves}</div>
             </div>
             <div class="win-stat-box">
-              <div class="stat-label">Süre</div>
+              <div class="stat-label">${d.time}</div>
               <div class="stat-value">${stats.timeText}</div>
             </div>
           </div>
           <div style="display:flex; gap:10px; justify-content:center;">
-            <button class="action-btn primary" id="win-new">Yeni Dağıtım</button>
-            <button class="action-btn" id="win-menu">Oyun Seç</button>
+            <button class="action-btn primary" id="win-new">${d.newDeal}</button>
+            <button class="action-btn" id="win-menu">${d.selectGameBtn}</button>
           </div>
         </div>
       </div>
