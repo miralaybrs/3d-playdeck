@@ -1,6 +1,7 @@
-import { createIcons, LayoutGrid, Settings, Undo2, Lightbulb, RotateCw, Sparkles, X, Play, ExternalLink, Maximize2 } from 'lucide';
+import { createIcons, LayoutGrid, Settings, Undo2, Lightbulb, RotateCw, Sparkles, X, Play, ExternalLink, Maximize2, HelpCircle } from 'lucide';
 import { AdapterHUDInfo } from '../engine/sceneSpec';
 import { GAME_CATALOG } from '../engine/types';
+import { GAME_GUIDES } from '../games/gameGuides';
 import { CardBackId, TableThemeId, UserSettings } from '../platform/platform';
 import { TABLE_THEMES } from '../render3d/TableThemes';
 
@@ -33,6 +34,7 @@ export class UIManager {
   private splashEl!: HTMLElement;
   private splashStartBtn!: HTMLButtonElement;
   private fpsEl!: HTMLElement;
+  private currentGameId = 'klondike';
   private toastTimer = 0;
 
   constructor(root: HTMLElement, initialSettings: UserSettings, callbacks: UICallbacks) {
@@ -115,6 +117,9 @@ export class UIManager {
         </div>
 
         <div class="hud-right">
+          <button class="icon-btn liquid-glass" id="btn-help" title="Nasıl Oynanır?" aria-label="Nasıl Oynanır">
+            <i data-lucide="help-circle"></i>
+          </button>
           <button class="icon-btn liquid-glass" id="btn-fullscreen" title="Tam Ekran" aria-label="Tam Ekran">
             <i data-lucide="maximize-2"></i>
           </button>
@@ -153,7 +158,7 @@ export class UIManager {
     `;
 
     createIcons({
-      icons: { LayoutGrid, Settings, Undo2, Lightbulb, RotateCw, Sparkles, X, Play, ExternalLink, Maximize2 },
+      icons: { LayoutGrid, Settings, Undo2, Lightbulb, RotateCw, Sparkles, X, Play, ExternalLink, Maximize2, HelpCircle },
     });
 
     this.scoreEl = this.root.querySelector('#stat-score')!;
@@ -183,6 +188,7 @@ export class UIManager {
       setTimeout(() => this.splashEl.remove(), 520);
     });
 
+    this.root.querySelector('#btn-help')!.addEventListener('click', () => this.openHowToPlayModal());
     this.root.querySelector('#btn-fullscreen')!.addEventListener('click', () => this.toggleFullscreen());
 
     this.root.querySelector('#btn-menu')!.addEventListener('click', () => this.openGamesModal());
@@ -292,6 +298,72 @@ export class UIManager {
         this.modalHost.innerHTML = '';
       }
     }, 220);
+  }
+
+  setCurrentGame(gameId: string): void {
+    this.currentGameId = gameId;
+  }
+
+  openHowToPlayModal(gameId = this.currentGameId): void {
+    const meta = GAME_CATALOG.find((g) => g.id === gameId) ?? GAME_CATALOG[0];
+    const guide = GAME_GUIDES[meta.id] ?? GAME_GUIDES.klondike;
+    const rulesHtml = guide.rules.map((r) => `<li>${r}</li>`).join('');
+
+    this.modalHost.innerHTML = `
+      <div class="modal-backdrop" id="modal-backdrop">
+        <div class="modal-card guide-modal-card" style="--game-color: ${meta.color};">
+          <div class="modal-header">
+            <div class="guide-header-left">
+              <div class="guide-icon-wrap">
+                <img src="${meta.iconUrl}" alt="${meta.title}" />
+              </div>
+              <div>
+                <div class="guide-kicker">NASIL OYNANIR?</div>
+                <h2 class="modal-title" style="color: ${meta.color};">${meta.title}</h2>
+              </div>
+            </div>
+            <button class="icon-btn liquid-glass" id="modal-close" aria-label="Kapat">
+              <i data-lucide="x"></i>
+            </button>
+          </div>
+
+          <div class="guide-section">
+            <div class="guide-section-title">Amaç</div>
+            <p class="guide-text">${guide.goal}</p>
+          </div>
+
+          <div class="guide-section">
+            <div class="guide-section-title">Dağıtım</div>
+            <p class="guide-text">${guide.setup}</p>
+          </div>
+
+          <div class="guide-section">
+            <div class="guide-section-title">Kurallar & Hamleler</div>
+            <ul class="guide-list">${rulesHtml}</ul>
+          </div>
+
+          <div class="guide-section">
+            <div class="guide-section-title">Puanlama & Bitiş</div>
+            <p class="guide-text">${guide.scoring}</p>
+          </div>
+
+          <div class="guide-tip">
+            <span class="guide-tip-label">İpucu:</span> ${guide.tip}
+          </div>
+
+          <div style="display:flex; justify-content:flex-end; margin-top:16px;">
+            <button class="action-btn primary" id="guide-ok">Anladım, Oyna!</button>
+          </div>
+        </div>
+      </div>
+    `;
+    createIcons({ icons: { X } });
+
+    this.modalHost.querySelector('#modal-close')!.addEventListener('click', () => this.closeModal());
+    this.modalHost.querySelector('#guide-ok')!.addEventListener('click', () => this.closeModal());
+    this.modalHost.querySelector('#modal-backdrop')!.addEventListener('click', (e) => {
+      if (e.target === e.currentTarget) this.closeModal();
+    });
   }
 
   openGamesModal(): void {

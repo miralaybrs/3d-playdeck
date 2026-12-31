@@ -89,6 +89,7 @@ class PlayDeck3DApp {
   private async switchGame(gameId: string): Promise<void> {
     this.autoCompleting = false;
     this.adapter = createGameAdapter(gameId);
+    this.ui.setCurrentGame(gameId);
     this.hasStarted = true;
     await this.startNewGame();
   }
